@@ -259,6 +259,25 @@ passed 550 of 551 with zero skips; the GIF distinct-frame test passed on isolate
 tests that failed in an earlier overlapping run passed in the later full run. Ruff, mypy and Bandit passed.
 No provider routing, database migration or group delivery change was required.
 
+### Persian chat quality — 2026-11-29 (live providers)
+
+The ten synthetic cases in `benchmarks/persian_chat.json` exercise both directions, native numbers,
+context, negation, idioms, mixed script, Latin-script Persian and same-language skipping. Run
+`python -m benchmarks.bench_translation --corpus persian_chat.json --pause 1` to reproduce.
+
+Before the change, “bebakhshid dir kardam, tu trafik budam” produced “I forgave you, you were traffic.”
+With an explicit FA source it produced “Sorry I'm late, I was stuck in traffic.” Independent probes
+also translated a greeting and an explanation about arriving late correctly with the source pinned.
+A Gemini quota failure in an intermediate run showed why this path also needs an available DeepL route.
+A Persian usage note for “حال داد” corrected “so funny” to “so much fun” and retained the sense of
+enjoyment in a separate walking-in-the-rain example. Numeric validation previously rejected a correct
+۱۲٬۵۰۰ for 12,500 because it split the thousands separator.
+
+Final auto-route run delivered all nine requested translations, skipped the one already in Persian,
+and identified the source on 9/9 versus 8/9 at baseline. Mean chrF against the sample references went
+from 61.9 to 73.3, with median provider-path latency 322 to 332 ms. This small corpus measures the
+specific regressions. Natural phrasings vary, and these figures do not establish a general accuracy rate.
+
 ## Known gaps / next steps
 
 * Videos and voice messages longer than `MAX_MEDIA_SECONDS` (default 1 min) are skipped.

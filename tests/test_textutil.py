@@ -189,3 +189,15 @@ def test_emoji_and_combining_clusters_survive_cutoff() -> None:
     for cluster in ("\U0001f469\u200d\U0001f4bb", "e\u0301", "\U0001f1f2\U0001f1f2", "\U0001f44d\U0001f3fd"):
         assert truncate("A" + cluster + "B", 3) == "A\u2026"
         assert utf16_prefix("A" + cluster, len(cluster.encode("utf-16-le")) // 2) == "A"
+
+
+@pytest.mark.parametrize(("source", "output"), [
+    ("total 12,500", "جمع ۱۲٬۵۰۰"), ("قیمت ۱۲٬۵۰۰", "cost 12,500"),
+    ("discount 12.5%", "تخفیف ۱۲٫۵٪"), ("meet at 18:30", "ساعت ۶:۳۰"),
+])
+def test_persian_number_formats(source: str, output: str) -> None:
+    assert missing_entities(source, output) == []
+
+
+def test_persian_changed_amount_rejected() -> None:
+    assert missing_entities("هزینه ۱۲٬۵۰۰", "cost 12,600") == ["۱۲٬۵۰۰"]

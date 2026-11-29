@@ -24,7 +24,7 @@ COMMAND_RE = re.compile(r"^/[A-Za-z0-9_]{1,32}(?:@[A-Za-z0-9_]{3,32})?(?:\s|$)")
 # Digits glued to *alphabetic* words ("mp3", "A4") aren't numbers; digits next to CJK/Hangul/Thai characters are
 # ("2枚", "2张", "10시"): those scripts don't put spaces around numbers.
 _ALPHA = r"\p{Latin}\p{Cyrillic}\p{Greek}\p{Armenian}\p{Georgian}"
-NUMBER_RE = re.compile(rf"(?<![{_ALPHA}])[-+]?\d[\d.,:/]*\d%?|(?<![{_ALPHA}\d])\d%?(?![{_ALPHA}\d])")
+NUMBER_RE = re.compile(rf"(?<![{_ALPHA}])[-+]?\d[\d.,:/٫٬]*\d[%٪]?|(?<![{_ALPHA}\d])\d[%٪]?(?![{_ALPHA}\d])")
 EMOJI_RE = re.compile(r"[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}‍️⃣]+")
 CODE_FENCE_RE = re.compile(r"```.*?```|`[^`\n]+`", re.S)
 WORD_RE = re.compile(r"[\p{L}\p{M}']+")
@@ -213,7 +213,7 @@ def missing_entities(source: str, translation: str) -> list[str]:
             missing.append(m)
     out_digits = [_digits(n) for n in extract_entities(out_plain).numbers]
     pool = list(out_digits)
-    out_times = {(int(h) % 12, mm) for h, mm in TIME_RE.findall(out_plain)}
+    out_times = {(int(h) % 12, _digits(mm)) for h, mm in TIME_RE.findall(out_plain)}
     out_times |= {(int(h) % 12, "00") for h in AMPM_RE.findall(out_plain)}
     # CJK/Korean clock formats: 8時30分 / 8点30分 / 8시 30분 / 午後5時
     out_times |= {(int(h) % 12, (mm or "00").zfill(2)) for h, mm in CJK_TIME_RE.findall(out_plain)}
@@ -228,7 +228,7 @@ def missing_entities(source: str, translation: str) -> list[str]:
         t = TIME_RE.fullmatch(n)
         if d in pool:
             pool.remove(d)
-        elif t and (int(t.group(1)) % 12, t.group(2)) in out_times:
+        elif t and (int(t.group(1)) % 12, _digits(t.group(2))) in out_times:
             continue  # 18:30 -> 6:30 p.m. (and 18:00 -> 6 pm) are the same time
         elif re.fullmatch(r"1[3-9]|2[0-3]", d) and ((int(d) % 12, "00") in out_times or str(int(d) - 12) in pool):
             # bare 24-hour clock: "finisco alle 19" -> "done at 7 p.m.", "alle 21?" -> "at 9?" (benchmark 2026-11-22)

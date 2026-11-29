@@ -71,3 +71,24 @@ def test_laughter_in_any_script_and_accentless_vietnamese_are_informal(detector:
     assert detector.detect("toi nay di an lau khong may ba", "en").informal
     for text in ("Где встречаемся завтра?", "मीटिंग कल है", "hôm nay mệt xỉu luôn á"):
         assert not detector.detect(text, "en").informal, text
+
+
+@pytest.mark.parametrize("text", [
+    "bebakhshid dir kardam, tu trafik budam",
+    "kheyli khaste boodam",
+    "salam chetori khoobi?",
+])
+def test_romanized_persian_uses_chat_route(detector: LanguageDetector, text: str) -> None:
+    result = detector.detect(text, "en")
+    assert result.lang == "fa" and result.romanized and result.verdict is Verdict.OTHER
+    assert detector.detect(text, "fa").verdict is Verdict.TARGET
+
+
+def test_finglish_needs_distinct_evidence(detector: LanguageDetector) -> None:
+    for text in ("Salam, are we meeting tomorrow?", "merci merci", "kardam kardam", "yalla habibi"):
+        assert detector.detect(text, "en").lang != "fa"
+    assert detector.detect("bebakhshid nemidunam please check the schedule", "fa").verdict is not Verdict.TARGET
+
+
+def test_persian_idiom_uses_informal_route(detector: LanguageDetector) -> None:
+    assert detector.detect("دمت گرم داداش، خیلی حال داد 😂", "en").informal

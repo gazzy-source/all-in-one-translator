@@ -159,6 +159,10 @@ class Orchestrator:
         if job.style == "ocr":
             if has_g:
                 routes.append(Route("gemini", True, "ocr"))
+        elif (deepl_ok and det and det.romanized and not det.mixed and det.lang == job.source_hint == "fa"
+              and det.verdict is Verdict.OTHER):
+            # Live Finglish probes lost the subject with auto-detection, but translated correctly with FA pinned.
+            routes.append(Route("deepl", False, "finglish"))
         elif clean and deepl_ok:
             routes.append(Route("deepl", False, "clean"))
         elif has_g:

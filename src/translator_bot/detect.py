@@ -62,6 +62,20 @@ ARABIZI_TOKENS = frozenset(
 )
 ARABIZI_DIGIT_RE = re.compile(r"(?i)^(?=.*[a-z])(?=.*[2-9])[a-z2-9']{3,}$")
 
+# Distinctive Persian verb forms and chat expressions in Latin script. Shared greetings
+# (salam, merci) and short prepositions cannot establish the source language.
+_FINGLISH = frozenset({
+    "bebakhshid", "bebakhshin", "bebakhshidam", "motasefam", "dirkardam", "kardam", "kardim", "kardi",
+    "kardan", "budam", "boodam", "bodam", "boodim", "budim", "boodan", "mikonam", "mikoni", "mikonim",
+    "nemikonam", "mikham", "mikhastam", "nemikham", "nemidunam", "nemidoonam", "midunam", "midoonam",
+    "miram", "mirim", "miyay", "miyam", "miam", "mishi", "mishe", "misheh", "misham", "chetori",
+    "chetory", "chetore", "chetoreh", "khubi", "khoobi", "khobam", "khoobam", "mamnoon", "mamnun",
+    "kheili", "kheyli", "khoshhal", "khaste", "nabashi", "nabashid", "damet", "ghorboonet", "ghorbunet",
+    "digeh", "dadash", "khodafez", "khodahafez",
+})
+_PERSIAN_CHAT = re.compile(r"(?<!\p{L})(?:دمت\s+گرم|حال\s+داد|دمتون\s+گرم|دستت\s+درد\s+نکنه)(?!\p{L})")
+
+
 # Latin-script languages scored with wordfreq (must be in wordfreq's supported set).
 WORDFREQ_LATIN = (
     "en", "es", "fr", "pt", "it", "de", "nl", "pl", "ro", "cs", "sk", "sl", "hu", "fi", "sv", "da", "nb",
@@ -196,7 +210,7 @@ class LanguageDetector:
                     det.verdict = Verdict.UNSURE
             # chat laughter ("555", "ㅋㅋㅋ", "хахаха", "ههههه", "草") marks informal chat -> the LLM route
             # (DeepL leaves "555" untranslated and renders slang as textbook prose)
-            if _has_laughter(text):
+            if _has_laughter(text) or (det.lang == "fa" and _PERSIAN_CHAT.search(prof.core)):
                 det.informal = True
             return det
         det = self._detect_latin(prof.core, words, target)
@@ -298,6 +312,13 @@ class LanguageDetector:
 
         informal = any(w in EN_SLANG or w in NEUTRAL_TOKENS or LAUGH_RE.match(w) for w in words)
         n = len(content)
+
+        finglish = _FINGLISH.intersection(content)
+        if len(finglish) >= 2 and len(finglish) / n >= 0.25:
+            mixed = self._english_words([w for w in content if w not in finglish]) >= 3
+            verdict = Verdict.OTHER if target_base != "fa" else (Verdict.UNSURE if mixed else Verdict.TARGET)
+            return Detection("fa", 0.85, verdict, romanized=True, mixed=mixed, informal=True,
+                             signals={"rule": "finglish"})
 
         # Lexicon evidence
         hing = sum(self._hinglish.get(w, 0.0) for w in content)

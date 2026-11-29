@@ -166,3 +166,12 @@ async def test_romanized_output_escalates_then_falls_back_to_deepl() -> None:
                             det(lang="fr", informal=True))
     assert [q for _, q in g.jobs] == [False, True]
     assert res is not None and res.provider == "deepl"
+
+
+async def test_finglish_route_requires_explicit_persian_source() -> None:
+    d, g = FakeProvider("deepl", supported={"fa", "en"}), FakeProvider("gemini")
+    o = orch(deepl=d, gemini=g)
+    job = TranslationJob("bebakhshid dir kardam", "en", source_hint="fa", romanized=True)
+    assert [r.provider for r in o.route(job, det(lang="fa", romanized=True), "group")] == ["deepl", "gemini"]
+    assert [r.provider for r in o.route(TranslationJob(job.text, "en"), det(lang="fa", romanized=True),
+                                      "group")] == ["gemini"]

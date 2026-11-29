@@ -180,7 +180,7 @@ def make_deepl(handler: Any) -> tuple[DeepLProvider, list[httpx.Request]]:
         seen.append(req)
         if req.url.path.endswith("/languages"):
             kind = req.url.params["type"]
-            langs = ["EN", "ES", "DE", "FR", "RU", "JA"] if kind == "source" else \
+            langs = ["EN", "ES", "DE", "FR", "RU", "JA", "FA"] if kind == "source" else \
                 ["EN-US", "EN-GB", "ES", "DE", "FR", "RU", "JA", "PT-BR"]
             return httpx.Response(200, json=[{"language": x, "name": x} for x in langs])
         return handler(req)
@@ -280,3 +280,15 @@ async def test_gemini_bad_request_does_not_fail_over() -> None:
     with pytest.raises(ProviderError):
         await g.translate(TranslationJob("x", "en"), quality=False, timeout=10)
     assert len(seen) == 1
+
+
+@pytest.mark.parametrize(("text", "hint"), [("خیلی حال داد 😂", True), ("شرح حال دادگاه", False)])
+async def test_persian_idiom_preserves_real_context(text: str, hint: bool) -> None:
+    d, seen = make_deepl(lambda _: httpx.Response(200, json={"translations": [{"text": "result"}]}))
+    await d.load_languages()
+    job = TranslationJob(text, "en", source_hint="fa", reply_to=ContextLine("A", "دیروز چطور بود؟"))
+    await d.translate(job, quality=False, timeout=5)
+    context = json.loads(seen[-1].content)["context"]
+    assert context.startswith("دیروز چطور بود؟")
+    assert ("لذت‌بخش" in context) == hint
+    await d.aclose()

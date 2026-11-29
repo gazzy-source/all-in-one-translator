@@ -150,6 +150,10 @@ class DeepLProvider:
         ctx = [c.text for c in job.context[-4:]]
         if job.reply_to:
             ctx.append(job.reply_to.text)
+        if (job.source_hint == "fa" and not job.glossary
+                and re.search(r"(?<!\p{L})حال\s+داد(?!\p{L})", html_to_plain(src_html))):
+            # A laughing emoji otherwise biases "that was enjoyable" toward "that was funny".
+            ctx.append("«حال داد» در فارسی محاوره‌ای یعنی لذت‌بخش بود یا خوش گذشت.")
         if ctx:
             body["context"] = "\n".join(html_to_plain(c) for c in ctx)[:2000]  # context is not billed
         t0 = time.perf_counter()

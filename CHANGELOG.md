@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* Persian chat translation recognizes common Finglish verb forms and idioms. Supported providers receive
+  an explicit Persian source hint for confident Latin-script Persian. Number checks accept native thousands
+  and decimal separators and equivalent Persian-digit clock times.
+
 * Private Help Center with guided navigation, configuration-aware media and Stars help, personal settings
   and a separate owner section. Group mute controls recheck eligibility and membership.
 * Private owner alerts for sustained VPS pressure or rejected translation work, at most once per 15 minutes.
