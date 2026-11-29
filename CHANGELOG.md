@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+* Private Help Center with guided navigation, configuration-aware media and Stars help, personal settings
+  and a separate owner section. Group mute controls recheck eligibility and membership.
+* Private owner alerts for sustained VPS pressure or rejected translation work, at most once per 15 minutes.
+  Help shows a busy notice while the last health sample indicates pressure.
+
 * Personal **I also read** picker covers all supported languages. Confidently identified single-language
   group text is skipped before provider calls; mixed/uncertain text remains eligible. Captions and media
   are filtered independently, and Chinese script variants stay distinct.

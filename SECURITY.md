@@ -52,9 +52,9 @@ membership/forbidden edit errors do not trigger resends or private-chat fallback
 * The live Telegram behaviour of ephemeral messages (offline delivery, persistence) is documented by Telegram as
   best-effort and must be observed in the three-account test.
 
-Personal help/settings access is separate from private translation access: group-local approval and
+Anyone can read private Help. Settings use the existing access policy. Group-local approval and
 approve-all participation allow readers to manage their own preferences, not to gain global approval.
-Help callbacks are private-chat only; state changes use the callback sender ID. Regression tests cover
+Help callbacks require the sender’s own private chat. Group mute changes check approval and membership for that group. Regression tests cover
 recipient isolation, repeat pause/resume clicks, and restricted private-chat access after using controls.
 
 Approval hardening: only Telegram's current group owner can enable `/approveall` (uncached, errors deny).

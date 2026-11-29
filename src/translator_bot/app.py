@@ -8,6 +8,7 @@ import html
 import logging
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 from aiogram import Bot
 from aiogram.client.default import DefaultBotProperties
@@ -35,6 +36,20 @@ from translator_bot.storage import Storage
 log = logging.getLogger(__name__)
 
 MEMBER_STATUSES = {"creator", "administrator", "member", "restricted"}
+
+
+def _host_busy(pressure: Path = Path("/proc/pressure")) -> bool:
+    """Linux PSI reports time tasks spent waiting for CPU or stalled on memory over the last minute."""
+    for resource, kind, threshold in (("cpu", "some", 50.0), ("memory", "full", 10.0)):
+        try:
+            for line in (pressure / resource).read_text(encoding="ascii").splitlines():
+                if line.startswith(kind + " "):
+                    fields = dict(field.split("=", 1) for field in line.split()[1:])
+                    if float(fields["avg60"]) >= threshold:
+                        return True
+        except (OSError, KeyError, ValueError):
+            continue
+    return False
 
 
 @dataclass(slots=True)
@@ -70,6 +85,7 @@ class App:
         """`session` / `providers` are injection points for tests; production uses the defaults."""
         self.s = settings
         self.metrics = Metrics()
+        self.busy = False
         self.guard = PublicOutputGuard()
         self.bot = Bot(settings.bot_token.get_secret_value(), session=session,
                        default=DefaultBotProperties(parse_mode="HTML"))
@@ -220,12 +236,26 @@ class App:
         answering), request a clean shutdown with a non-zero exit so Docker/systemd restart the process.
         (A Docker "unhealthy" status alone never triggers a restart.)"""
         strikes = 0
+        previous_shed = 0
+        reported_shed = 0
+        next_notice = 0.0
         while True:
             await asyncio.sleep(interval)
             try:
                 h = await self.health()
             except Exception as exc:  # health itself failing counts as a strike
                 h = {"ok": False, "problems": [f"health check failed: {type(exc).__name__}"]}
+            shed = sum(self.metrics.counters.get(f"queue.{lane}.shed", 0) for lane in ("text", "media"))
+            now = time.monotonic()
+            pressure = _host_busy()
+            self.busy = pressure or shed > previous_shed
+            previous_shed = shed
+            if (pressure or shed > reported_shed) and now >= next_notice:
+                reason = "The VPS is under sustained load." if pressure else "Translation queues reached capacity."
+                await self.notify_owners(f"⏳ {reason} Requests that could not be queued since the last notice: "
+                                         f"{shed - reported_shed}. Check /status.")
+                reported_shed = shed
+                next_notice = now + 900
             strikes = 0 if h["ok"] else strikes + 1
             if strikes >= 2:
                 problems = h["problems"]

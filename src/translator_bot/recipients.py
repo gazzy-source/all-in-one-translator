@@ -105,7 +105,7 @@ class RecipientResolver:
             return True
         for chat in await self.storage.active_chats():
             if chat.enabled and chat.settings.get("everyone"):
-                seen = any(u.user_id == user_id for u in await self.storage.participants(chat.chat_id))
+                seen = await self.storage.seen_in(user_id, chat.chat_id)
                 if seen and await self.membership.is_member(chat.chat_id, user_id):
                     return True
         return False
@@ -115,10 +115,11 @@ class RecipientResolver:
         chat = await self.storage.get_chat(chat_id)
         return bool(chat and chat.settings.get("everyone"))
 
-    async def is_approved_in(self, chat_id: int, user_id: int) -> bool:
+    async def is_approved_in(self, chat_id: int, user_id: int, *, require_seen: bool = False) -> bool:
         """Approved for this group: owner, approved by a bot owner, approved by this group's owner/admins, or the
         group's admins approved everyone."""
-        if self.is_owner(user_id) or await self.everyone_mode(chat_id):
+        if self.is_owner(user_id) or (await self.everyone_mode(chat_id)
+                                      and (not require_seen or await self.storage.seen_in(user_id, chat_id))):
             return True
         u = await self.storage.get_user(user_id)
         return bool(u and u.approved) or await self.storage.is_chat_approved(user_id, chat_id)

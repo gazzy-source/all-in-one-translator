@@ -1,0 +1,78 @@
+﻿"""Exercise every reachable Help screen using the same keyboard data Telegram sends back."""
+
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import pytest
+
+from tests.test_e2e_group import make_settings
+from translator_bot import billing, help_center
+from translator_bot.app import _host_busy
+from translator_bot.storage import User
+
+
+@pytest.mark.parametrize(("group", "private", "owner", "enabled"), [
+    (False, False, False, False), (False, True, False, True),
+    (True, False, False, True), (True, True, True, True),
+])
+def test_help_tree(tmp_path: Path, group: bool, private: bool, owner: bool, enabled: bool) -> None:
+    settings = make_settings(tmp_path, MEDIA_ENABLED=enabled)
+    reader = help_center.Reader(User(10, paused=group), group, private, owner, private, "translator<&")
+    plan = billing.Plan(enabled=enabled)
+    pending = ["home"]
+    seen = set()
+    while pending:
+        path = pending.pop()
+        if path in seen:
+            continue
+        seen.add(path)
+        assert help_center.valid_path(path)
+        text, kb = help_center.render(path, reader, settings, plan)
+        assert len(text.encode("utf-16-le")) // 2 < 4096
+        ET.fromstring("<message>" + text + "</message>")  # generated HTML must be balanced and escaped
+        data = [b.callback_data or "" for row in kb.inline_keyboard for b in row]
+        assert all(0 < len(d.encode()) <= 64 for d in data)
+        if path != "home":
+            assert data[-2:] == ["help:" + (path.rpartition("/")[0] or "home"), "help:home"]
+        pending.extend(d.removeprefix("help:") for d in data if d.startswith("help:"))
+        if not group:
+            assert not any(d.startswith(("me:groups", "me:stop", "me:resume")) for d in data)
+        if not private and not group:
+            assert all(d.startswith("help:") for d in data)
+    assert ("admin" in seen) == owner
+    assert ("more/plans" in seen) == (enabled and private)
+    assert {"private/media", "group/members", "group/setup", "write/inline", "issues/missing", "more/privacy"} <= seen
+
+
+@pytest.mark.parametrize(("free", "life", "buy"), [(True, False, False), (False, True, False), (False, False, True)])
+def test_plan_entitlements(tmp_path: Path, free: bool, life: bool, buy: bool) -> None:
+    reader = help_center.Reader(User(1, private_used=2, private_credit=3, free_pass=free, lifetime=life),
+                                False, True, False, False, "bot")
+    text, kb = help_center.render("more/plans", reader, make_settings(tmp_path),
+                                  billing.Plan(free=7, pack_size=9, pack_price=11))
+    assert ("pay:pack" in str(kb)) == buy
+    if buy:
+        assert "<b>8</b>" in text and "11 ⭐" in text
+    else:
+        assert "unlimited" in text
+
+
+def test_linux_pressure(tmp_path: Path) -> None:
+    assert not _host_busy(tmp_path)
+    (tmp_path / "cpu").write_text("some avg10=1 avg60=2 avg300=1 total=100")
+    (tmp_path / "memory").write_text("some avg60=99\nfull avg60=11")
+    assert _host_busy(tmp_path)
+    (tmp_path / "memory").write_text("full avg60=1")
+    assert not _host_busy(tmp_path)
+
+
+def test_large_recipient_lists_have_bounded_pages() -> None:
+    from translator_bot import ui
+
+    users = [User(i) for i in range(1, 151)]
+    first = ui.recipients_kb(users)
+    last = ui.recipients_kb(users, 10**10)
+    assert len(first.inline_keyboard) == ui.PAGE + 1
+    assert first.inline_keyboard[-1][0].callback_data == "own:recipients:1"
+    assert last.inline_keyboard[-2][0].callback_data == "own:revoke:150"
+    assert last.inline_keyboard[-1][0].callback_data == "own:recipients:7"

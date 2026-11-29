@@ -115,8 +115,8 @@ confirmed live (see `PLAN.md` → live verification).
   no bot can avoid this.
 
 Personal controls use explicit pause/resume callback actions, so repeated clicks on old keyboards do not
-reverse the intended setting. Private help and settings accept group-approved readers, including current
-seen members in approve-all groups, while private translation and inline authorization stay global.
+reverse the intended setting. Private Help stores its navigation path in callback data. Settings accept group-approved readers, including
+seen members in approve-all groups. Private translation and inline authorization use their respective access policies.
 
 `/approveall` requires a fresh Telegram group-owner (`creator`) check without a bot-owner override.
 Other administrators can still approve individuals and disable approve-all with `/revokeall`.

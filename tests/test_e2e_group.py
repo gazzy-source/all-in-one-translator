@@ -345,11 +345,11 @@ async def test_help_is_short_and_role_aware(h: Harness) -> None:
     await h.send(dm(OUTSIDER, "/help"))
     await h.send(dm(OWNER, "/help", mid=6))
     outsider, owner = h.tg.dms_to(OUTSIDER)[0].params["text"], h.tg.dms_to(OWNER)[0].params["text"]
-    assert "group admin" in outsider and "/status" not in outsider
-    assert "Choose a guide" in owner and "/status" in owner and len(owner) < 250
+    assert "Translation Help Center" in outsider and "/status" not in outsider
+    assert "What would you like help with?" in owner and len(owner) < 250
     kb = h.tg.dms_to(OWNER)[0].params["reply_markup"]["inline_keyboard"]
-    assert {b["callback_data"] for row in kb for b in row} == {"lang:menu", "me:show", "me:mygroups", "me:privacy", "me:stop",
-                                                                      "help:read", "help:write", "help:setup", "help:missing", "home:open"}
+    assert {b["callback_data"] for row in kb for b in row} == {
+        "help:start", "help:private", "help:group", "help:write", "help:prefs", "help:issues", "help:more", "help:admin"}
     okb = h.tg.dms_to(OUTSIDER)[0].params["reply_markup"]["inline_keyboard"]
     assert "me:mygroups" not in {b["callback_data"] for row in okb for b in row}  # not approved: no groups
 
@@ -779,7 +779,7 @@ async def test_group_approved_reader_can_use_private_controls(h: Harness, everyo
     else:
         await h.app.storage.set_chat_approved(OUTSIDER, GROUP_ID, True, OWNER)
     await h.send(dm(OUTSIDER, "/help"))
-    assert "me:stop" in str(h.tg.dms_to(OUTSIDER)[-1].params["reply_markup"])
+    assert "help:group" in str(h.tg.dms_to(OUTSIDER)[-1].params["reply_markup"])
     for data in ("me:stop", "lang:set:my", "help:home"):
         await h.dp.feed_update(h.app.bot, Update.model_validate({"update_id": 999, **press(OUTSIDER, data)}))
     user = await h.app.storage.get_user(OUTSIDER)
@@ -1036,3 +1036,59 @@ async def test_jobs_without_readers_leave_processing_state(h: Harness) -> None:
         row = await h.app.storage.get_message(GROUP_ID, msg["message_id"])
         assert row and row["status"] == "no_recipients"
     assert not h.tg.ephemeral_to(OWNER) and not h.tg.ephemeral_to(HINDI)
+
+async def test_restricted_help_is_read_only_and_revalidates_callbacks(h: Harness) -> None:
+    from tests.test_billing import feed, press
+
+    h.app.s.private_access = "approved"
+    await h.send(dm(OUTSIDER, "/help"))
+    assert "Translation Help Center" in h.tg.dms_to(OUTSIDER)[-1].params["text"]
+    for data in ("help:private", "help:private", "help:admin/manage", "help:invalid", "help:../manage",
+                 "lang:set:my~prefs", "pay:life", "own:recipients"):
+        await feed(h, **press(OUTSIDER, data))
+    assert await h.app.storage.get_user(OUTSIDER) is None
+    assert not any(c.method == "SendInvoice" for c in h.tg.calls)
+    edits = [c.params["text"] for c in h.tg.calls if c.method == "EditMessageText"]
+    assert "requires approval" in edits[0] and all("Manage Groups &amp;" not in t and "/revoke" not in t for t in edits)
+    assert not h.tg.public_group_output()
+
+
+async def test_help_picker_remembers_origin_and_rechecks_group_access(h: Harness) -> None:
+    from tests.test_billing import feed, press
+
+    path = "start/group/members"
+    for data in (f"lang:menu~{path}", f"lang:page:1~{path}", f"lang:set:my~{path}", f"help:{path}"):
+        await feed(h, **press(HINDI, data))
+        last = [c for c in h.tg.calls if c.method == "EditMessageText"][-1]
+        assert "help:home" in str(last.params["reply_markup"])
+    user = await h.app.storage.get_user(HINDI)
+    assert user and user.lang == "my"
+    await feed(h, **press(HINDI, f"me:groups~{path}"))
+    assert f"me:quiet:{GROUP_ID}~{path}" in str(h.tg.calls[-2].params)
+    await h.app.storage.set_approved(HINDI, False, by=OWNER)
+    await feed(h, **press(HINDI, f"me:quiet:{GROUP_ID}~{path}"))
+    assert HINDI not in await h.app.storage.muted_users(GROUP_ID)
+    assert not h.tg.public_group_output()
+
+async def test_queue_pressure_notifies_owner_once_and_appears_in_private_help(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("translator_bot.app._host_busy", lambda: True)
+    h.app.metrics.inc("queue.media.shed", 4)
+    notified = asyncio.Event()
+    notify = h.app.notify_owners
+
+    async def capture(text: str) -> None:
+        await notify(text)
+        notified.set()
+
+    monkeypatch.setattr(h.app, "notify_owners", capture)
+    watchdog = asyncio.create_task(h.app._watchdog(interval=0.01))
+    try:
+        await asyncio.wait_for(notified.wait(), 3)
+        await h.send(dm(OUTSIDER, "/help"))
+        assert "busy right now" in h.tg.dms_to(OUTSIDER)[-1].params["text"]
+        await asyncio.sleep(0.04)
+        assert sum("sustained load" in c.params["text"] for c in h.tg.dms_to(OWNER)) == 1
+        assert not h.tg.public_group_output()
+    finally:
+        watchdog.cancel()
+        await asyncio.gather(watchdog, return_exceptions=True)

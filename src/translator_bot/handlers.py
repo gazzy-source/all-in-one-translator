@@ -42,7 +42,7 @@ from aiogram.types import (
     TelegramObject,
 )
 
-from translator_bot import billing, ui
+from translator_bot import billing, help_center, ui
 from translator_bot.app import App
 from translator_bot.delivery import message_link
 from translator_bot.detect import Verdict
@@ -50,6 +50,7 @@ from translator_bot.eligibility import Eligible, Skip, classify
 from translator_bot.languages import LANGUAGES, lang_name, resolve_language, suggest_languages
 from translator_bot.pipeline import PrivateResult, _media_file, html_escape_truncate, topic_of
 from translator_bot.providers.base import TranslationJob
+from translator_bot.storage import User
 from translator_bot.textutil import ContentKind, html_to_plain, normalize_for_key, profile_text, truncate, utf16_prefix
 
 log = logging.getLogger(__name__)
@@ -568,7 +569,9 @@ def _private_router(app: App) -> Router:
             approved = approved or await app.resolver.has_group_access(msg.from_user.id)
         if approved or app.s.private_access == "everyone":
             return True, approved
-        await msg.answer(ui.ACCESS_DENIED.format(uid=msg.from_user.id))
+        await msg.answer(ui.ACCESS_DENIED.format(uid=msg.from_user.id) +
+                         "\nFor private translation, ask a configured bot owner for approval.",
+                         reply_markup=ui.help_back_kb())
         return False, False
 
     async def gate(msg: Message) -> bool:
@@ -578,7 +581,7 @@ def _private_router(app: App) -> Router:
             return False
         reader = approved or await app.resolver.has_group_access(msg.from_user.id)
         if not reader:
-            await msg.answer(ui.ACCESS_DENIED.format(uid=msg.from_user.id))
+            await msg.answer(ui.ACCESS_DENIED.format(uid=msg.from_user.id), reply_markup=ui.help_back_kb())
         return reader
 
     def prompt_language(uid: int) -> None:
@@ -696,8 +699,7 @@ def _private_router(app: App) -> Router:
         user = await app.storage.get_user(msg.from_user.id)
         assert user is not None
         if (msg.text or "").split()[1:] == ["settings"]:
-            await msg.answer(ui.settings_text(user, app.s.default_target_lang),
-                             reply_markup=ui.settings_kb(user, app.s.default_target_lang))
+            await _send_help(app, msg, user.user_id, path="prefs")
             return
         text, kb = ui.home(user, app.s.default_target_lang, approved=approved,
                            private_ok=app.s.private_access == "everyone" or await app.resolver.is_approved(user.user_id))
@@ -727,8 +729,7 @@ def _private_router(app: App) -> Router:
         assert msg.from_user is not None
         user = await app.storage.get_user(msg.from_user.id)
         assert user is not None
-        await msg.answer(ui.settings_text(user, app.s.default_target_lang),
-                         reply_markup=ui.settings_kb(user, app.s.default_target_lang))
+        await _send_help(app, msg, user.user_id, path="prefs")
 
     @r.message(Command("groups"))
     async def groups(msg: Message) -> None:
@@ -743,19 +744,15 @@ def _private_router(app: App) -> Router:
             return
         assert msg.from_user is not None
         paused = command.command == "pause"
-        user = await app.storage.upsert_user(msg.from_user.id, paused=paused)
+        await app.storage.upsert_user(msg.from_user.id, paused=paused)
         await msg.answer("⏸ Your automatic group translations are paused. One-off /tr requests still work."
                          if paused else "▶️ Your automatic group translations are active again.",
-                         reply_markup=ui.help_kb(user.effective_lang or app.s.default_target_lang,
-                                                 paused=paused))
+                         reply_markup=ui.help_back_kb())
 
     @r.message(Command("help"))
     async def help_(msg: Message) -> None:
-        ok, _approved = await access(msg, controls=True)
-        if not ok:
-            return
-        assert msg.from_user is not None
-        await _send_help(app, msg, msg.from_user.id)
+        if msg.from_user:
+            await _send_help(app, msg, msg.from_user.id)
 
     @r.message(Command("privacy"))
     async def privacy(msg: Message) -> None:
@@ -1052,10 +1049,9 @@ async def _send_invoice(app: App, uid: int, product: str) -> str | None:
     price = app.plan.price(product)
     if price is None or not app.plan.enabled:
         return "This purchase isn't available."
-    if product == billing.LIFETIME:
-        user = await app.storage.get_user(uid)
-        if user is not None and user.lifetime:
-            return "You already have lifetime access ♾"
+    user = await app.storage.get_user(uid)
+    if billing.is_exempt(app.plan, is_owner=app.resolver.is_owner(uid), user=user) or (user and user.lifetime):
+        return "Your private translations are already unlimited."
     title, description = billing.product_title(app.plan, product)
     try:
         await app.bot.send_invoice(chat_id=uid, title=title, description=description,
@@ -1139,18 +1135,13 @@ async def _recent_page(app: App, msg: Message, uid: int, request: str, *, edit: 
             raise
 
 
-async def _send_help(app: App, msg: Message, uid: int, *, edit: bool = False) -> None:
-    approved = await app.resolver.has_group_access(uid)
-    user = await app.storage.get_user(uid)
-    lang = (user.effective_lang if user else None) or app.s.default_target_lang
-    text = "<b>Help</b>\nChoose a guide below."
-    if not approved:
-        text += "\nFor group access, ask a group admin to reply /approve to your message."
-    if app.resolver.is_owner(uid):
-        text += "\n\nAdministration · /status · /recipients · /chats"
-    elif app.plan.enabled:
-        text += "\n\n" + billing.status_line(app.plan, user) + " · /buy"
-    kb = ui.help_kb(lang, approved=approved, paused=bool(user and user.paused))
+async def _send_help(app: App, msg: Message, uid: int, *, path: str = "home", edit: bool = False) -> None:
+    approved = await app.resolver.is_approved(uid)
+    user = await app.storage.get_user(uid) or User(uid)
+    reader = help_center.Reader(user, approved or await app.resolver.has_group_access(uid),
+                                approved or app.s.private_access == "everyone", app.resolver.is_owner(uid),
+                                approved or app.s.inline_access == "everyone", app.bot_username, app.busy)
+    text, kb = help_center.render(path, reader, app.s, app.plan)
     if edit:
         with contextlib.suppress(TelegramAPIError):
             await msg.edit_text(text, reply_markup=kb)
@@ -1158,23 +1149,28 @@ async def _send_help(app: App, msg: Message, uid: int, *, edit: bool = False) ->
         await msg.answer(text, reply_markup=kb)
 
 
-async def _send_groups(app: App, msg: Message, user_id: int, edit: bool = False) -> None:
+async def _can_manage_mute(app: App, chat_id: int, uid: int) -> bool:
+    return (await app.resolver.is_approved_in(chat_id, uid, require_seen=True)
+            and await app.membership.is_member(chat_id, uid))
+
+
+async def _send_groups(app: App, msg: Message, user_id: int, edit: bool = False, path: str = "", page: int = 0) -> None:
     rows = []
     muted = set()
     for chat in await app.storage.active_chats():
-        if not chat.enabled:
+        if not chat.enabled or not chat.bot_is_admin:
             continue
-        if await app.membership.is_member(chat.chat_id, user_id):
+        if await _can_manage_mute(app, chat.chat_id, user_id):
             if user_id in await app.storage.muted_users(chat.chat_id):
                 muted.add(chat.chat_id)
             rows.append((chat, chat.chat_id in muted))
     text = ("<b>Your groups</b> — tap to mute/unmute translations for one group." if rows else
-            "You're not in any group where the translator is active yet.")
+            "No eligible groups right now. Check membership, approval and group setup.")
     if edit:
         with contextlib.suppress(TelegramAPIError):
-            await msg.edit_text(text, reply_markup=ui.groups_kb(rows))
+            await msg.edit_text(text, reply_markup=help_center.controls(ui.groups_kb(rows, page), path))
     else:
-        await msg.answer(text, reply_markup=ui.groups_kb(rows))
+        await msg.answer(text, reply_markup=help_center.controls(ui.groups_kb(rows, page), path))
 
 
 def _status_text(app: App) -> str:
@@ -1217,48 +1213,59 @@ def _status_text(app: App) -> str:
 # --- callbacks (private chat keyboards only) --------------------------------------------------------
 
 
+async def _answer_callback(cb: CallbackQuery, text: str | None = None, *, show_alert: bool = False) -> None:
+    try:
+        await cb.answer(text, show_alert=show_alert)
+    except TelegramBadRequest as exc:
+        if "query is too old" not in exc.message.lower() and "query id is invalid" not in exc.message.lower():
+            raise
+
+
 def _callback_router(app: App) -> Router:
     r = Router(name="callbacks")
 
     @r.callback_query()
     async def on_cb(cb: CallbackQuery) -> None:
         if cb.message is None or not isinstance(cb.message, Message) or cb.message.chat.type != "private":
-            await cb.answer()
+            await _answer_callback(cb)
             return
         uid = cb.from_user.id
         data = cb.data or ""
         msg = cb.message
-        personal = data.partition(":")[0] in ("lang", "ilang", "me", "also", "help", "home", "recent")
+        if msg.chat.id != uid:
+            await _answer_callback(cb)
+            return
+        data, _, origin = data.partition("~")
+        if origin and not help_center.valid_path(origin):
+            await _answer_callback(cb, "Open /help for the current menu.")
+            return
+        prefix, _, rest = data.partition(":")
+        if prefix == "help":
+            await _answer_callback(cb)
+            await _send_help(app, msg, uid, path="group/members" if rest == "read" else rest, edit=True)
+            return
+        personal = prefix in {"lang", "ilang", "me", "also", "home", "recent"}
         controls_ok = personal and await app.resolver.has_group_access(uid)
-        if not controls_ok and not await app.resolver.is_approved(uid) and (app.s.private_access != "everyone"
-                                                         or data.partition(":")[0] not in ("lang", "ilang", "me",
-                                                                                            "pay", "also", "help", "home", "recent")):
-            await cb.answer("This translator is private.", show_alert=True)
+        private_ok = app.s.private_access == "everyone" or await app.resolver.is_approved(uid)
+        if prefix == "own" and not app.resolver.is_owner(uid):
+            await _answer_callback(cb, "Owners only.", show_alert=True)
+            return
+        if (personal and not (controls_ok or private_ok)) or (prefix == "pay" and not private_ok):
+            await _answer_callback(cb, "This translator is private.", show_alert=True)
+            return
+        if not personal and prefix not in {"own", "pay"}:
+            await _answer_callback(cb, "Open /help for the current menu.")
             return
         user = await app.storage.get_user(uid) or await app.storage.upsert_user(uid)
-        prefix, _, rest = data.partition(":")
         if prefix == "recent":
-            await cb.answer()
+            await _answer_callback(cb)
             await _recent_page(app, msg, uid, rest, edit=True)
             return
         if prefix == "home":
-            home_text, kb = ui.home(user, app.s.default_target_lang, approved=await app.resolver.has_group_access(uid),
-                               private_ok=app.s.private_access == "everyone" or await app.resolver.is_approved(uid))
+            home_text, kb = ui.home(user, app.s.default_target_lang, approved=controls_ok, private_ok=private_ok)
             with contextlib.suppress(TelegramAPIError):
                 await msg.edit_text(home_text, reply_markup=kb)
-            await cb.answer()
-            return
-        if prefix == "help":
-            if rest == "home":
-                await _send_help(app, msg, uid, edit=True)
-            else:
-                text = ui.help_topic(rest, int(app.s.max_media_seconds))
-                if text is None:
-                    await cb.answer("Open /help for the current menu.")
-                    return
-                with contextlib.suppress(TelegramAPIError):
-                    await msg.edit_text(text, reply_markup=ui.help_back_kb())
-            await cb.answer()
+            await _answer_callback(cb)
             return
         if prefix in ("lang", "ilang"):
             current = (user.effective_lang if prefix == "lang" else user.inline_lang) or (
@@ -1267,7 +1274,7 @@ def _callback_router(app: App) -> Router:
             if action == "set":
                 lang = resolve_language(val)
                 if lang is None:
-                    await cb.answer("Unknown language", show_alert=True)
+                    await _answer_callback(cb, "Unknown language", show_alert=True)
                     return
                 if prefix == "lang":
                     await app.storage.upsert_user(uid, lang=lang.code, onboarded=True, default_notice_sent=True)
@@ -1277,20 +1284,27 @@ def _callback_router(app: App) -> Router:
                     note = f"✅ Inline translations will go to <b>{html.escape(lang.label)}</b>."
                 with contextlib.suppress(TelegramAPIError):
                     await msg.edit_text(note + ("\nAutomatic group translations remain paused." if user.paused else ""),
-                                        reply_markup=ui.help_back_kb())
-                await cb.answer("Saved")
+                                        reply_markup=help_center.controls(ui.help_back_kb(), origin))
+                await _answer_callback(cb, "Saved")
                 return
             if action == "page":
                 kb = ui.language_page(int(val) if _INT_RE.fullmatch(val or "") else 0, current, prefix)
             else:
                 kb = ui.language_menu(current, prefix)
             with contextlib.suppress(TelegramAPIError):
-                await msg.edit_text("Choose a language below. Use /language to enter a language name.",
-                                    reply_markup=kb)
-            await cb.answer()
+                keyboard = help_center.controls(kb, origin)
+                if action == "page":
+                    await msg.edit_reply_markup(reply_markup=keyboard)
+                else:
+                    await msg.edit_text("Choose a language below. Use /language to enter a language name.",
+                                        reply_markup=keyboard)
+            await _answer_callback(cb)
             return
         if prefix == "me":
             action, _, val = rest.partition(":")
+            if action in ("pause", "stop", "resume", "groups", "mygroups", "mute", "unmute", "quiet", "dm") and not controls_ok:
+                await _answer_callback(cb, "Group approval required.", show_alert=True)
+                return
             if action in ("pause", "stop", "resume"):
                 user = await app.storage.upsert_user(
                     uid, paused=not user.paused if action == "pause" else action == "stop")
@@ -1299,70 +1313,69 @@ def _callback_router(app: App) -> Router:
             elif action == "orig":
                 user = await app.storage.upsert_user(uid, show_original=(val == "on" if val else not user.show_original))
             elif action == "groups":
-                await _send_groups(app, msg, uid, edit=True)
-                await cb.answer()
+                page = int(val) if _INT_RE.fullmatch(val) else 0
+                await _send_groups(app, msg, uid, edit=True, path=origin, page=page)
+                await _answer_callback(cb)
                 return
-            elif action == "mute" and _INT_RE.fullmatch(val):
+            elif action in ("mute", "quiet", "unmute") and _INT_RE.fullmatch(val):
                 chat_id = int(val)
-                if not await app.membership.is_member(chat_id, uid):
-                    await cb.answer("You're not a member of that group.", show_alert=True)
+                chat = await app.storage.get_chat(chat_id) if -(2**63) <= chat_id < 0 else None
+                if not (chat and chat.active and chat.enabled and chat.bot_is_admin
+                        and await _can_manage_mute(app, chat_id, uid)):
+                    await _answer_callback(cb, "This group is unavailable.", show_alert=True)
                     return
                 muted = uid in await app.storage.muted_users(chat_id)
-                await app.storage.set_muted(uid, chat_id, not muted)
-                await _send_groups(app, msg, uid, edit=True)
-                await cb.answer("Muted" if not muted else "Unmuted")
+                await app.storage.set_muted(uid, chat_id, not muted if action == "mute" else action == "quiet")
+                await _send_groups(app, msg, uid, edit=True, path=origin)
+                await _answer_callback(cb, "Saved")
                 return
             elif action == "privacy":
-                await msg.edit_text(ui.PRIVACY, reply_markup=ui.help_back_kb())
-                await cb.answer()
+                with contextlib.suppress(TelegramBadRequest):
+                    await msg.edit_text(ui.PRIVACY, reply_markup=ui.help_back_kb())
+                await _answer_callback(cb)
                 return
             elif action == "mygroups":
-                await _send_groups(app, msg, uid, edit=True)
-                await cb.answer()
+                await _send_groups(app, msg, uid, edit=True, path=origin)
+                await _answer_callback(cb)
                 return
-            elif action == "show":
-                await msg.edit_text(ui.settings_text(user, app.s.default_target_lang),
-                                 reply_markup=ui.settings_kb(user, app.s.default_target_lang))
-                await cb.answer()
+            elif action != "show":
+                await _answer_callback(cb, "Open /help for the current menu.")
                 return
-            with contextlib.suppress(TelegramAPIError):
-                await msg.edit_text(ui.settings_text(user, app.s.default_target_lang),
-                                    reply_markup=ui.settings_kb(user, app.s.default_target_lang))
-            await cb.answer("Saved")
+            await _send_help(app, msg, uid, path=origin or "prefs", edit=True)
+            await _answer_callback(cb)
             return
         if prefix == "also":
             action, _, val = rest.partition(":")
             page = 0
-            if action == "tog":
+            if action in ("tog", "add", "remove"):
                 val, _, raw_page = val.partition(":")
                 page = int(raw_page) if _INT_RE.fullmatch(raw_page) else 0
             elif action == "page":
                 page = int(val) if _INT_RE.fullmatch(val) else 0
-            if action == "tog" and val in LANGUAGES:
+            if action in ("tog", "add", "remove") and val in LANGUAGES:
                 picked = set(user.also_reads_set)
-                picked.symmetric_difference_update({val})
+                if action == "remove" or (action == "tog" and val in picked):
+                    picked.discard(val)
+                else:
+                    picked.add(val)
                 user = await app.storage.upsert_user(uid, also_reads=",".join(sorted(picked)))
             with contextlib.suppress(TelegramAPIError):
                 if action == "menu":
-                    await msg.edit_text(ui.ALSO_PROMPT, reply_markup=ui.also_reads_kb(user, app.s.default_target_lang))
+                    await msg.edit_text(ui.ALSO_PROMPT, reply_markup=help_center.controls(ui.also_reads_kb(user, app.s.default_target_lang), origin))
                 elif action == "done":
-                    await msg.edit_text(ui.settings_text(user, app.s.default_target_lang),
-                                        reply_markup=ui.settings_kb(user, app.s.default_target_lang))
+                    await _send_help(app, msg, uid, path=origin or "prefs", edit=True)
                 else:
-                    await msg.edit_reply_markup(reply_markup=ui.also_reads_kb(user, app.s.default_target_lang, page))
-            await cb.answer()
+                    await msg.edit_reply_markup(reply_markup=help_center.controls(ui.also_reads_kb(user, app.s.default_target_lang, page), origin))
+            await _answer_callback(cb)
             return
         if prefix == "pay":
             err = await _send_invoice(app, uid, rest)
-            await cb.answer(err or "", show_alert=bool(err))
+            await _answer_callback(cb, err or "", show_alert=bool(err))
             return
         if prefix == "own":
-            if not app.resolver.is_owner(uid):
-                await cb.answer("Owners only.", show_alert=True)
-                return
-            await _owner_cb(app, cb, msg, rest)
+            await _owner_cb(app, cb, msg, rest, origin if origin in {"manage", "admin/manage"} else "")
             return
-        await cb.answer()
+        await _answer_callback(cb)
 
     @r.pre_checkout_query()
     async def pre_checkout(q: PreCheckoutQuery) -> None:
@@ -1385,17 +1398,20 @@ def _callback_router(app: App) -> Router:
     return r
 
 
-async def _owner_cb(app: App, cb: CallbackQuery, msg: Message, rest: str) -> None:
+async def _owner_cb(app: App, cb: CallbackQuery, msg: Message, rest: str, origin: str = "") -> None:
     parts = rest.split(":")
     action = parts[0]
+    page = int(parts[1]) if len(parts) == 2 and _INT_RE.fullmatch(parts[1]) else 0
     if action == "chats":
         with contextlib.suppress(TelegramAPIError):
-            await msg.edit_reply_markup(reply_markup=ui.chats_kb(await app.storage.active_chats()))
-    elif action in ("chat", "tog", "check") and len(parts) >= 2 and _INT_RE.fullmatch(parts[1]):
+            await msg.edit_text("<b>Group settings</b> · Choose a group.", reply_markup=help_center.controls(
+                ui.chats_kb(await app.storage.active_chats(), page), origin))
+    elif (action in ("chat", "tog", "check") and len(parts) >= 2 and _INT_RE.fullmatch(parts[1])
+          and -(2**63) <= int(parts[1]) < 0):
         chat_id = int(parts[1])
         chat = await app.storage.get_chat(chat_id)
         if chat is None:
-            await cb.answer("Unknown group", show_alert=True)
+            await _answer_callback(cb, "Unknown group", show_alert=True)
             return
         if action == "tog" and len(parts) == 3:
             key = parts[2]
@@ -1407,26 +1423,30 @@ async def _owner_cb(app: App, cb: CallbackQuery, msg: Message, rest: str) -> Non
                 chat = await app.storage.upsert_chat(chat_id, settings=settings)
             if app.pipeline:
                 app.pipeline.invalidate_chat(chat_id)
+        heading = f"<b>{html.escape(chat.title or str(chat_id))}</b> — settings"
         if action == "check":
             try:
                 report = await app.verify_setup(chat_id)
-                await msg.answer(report.render())
+                heading = report.render()
             except TelegramAPIError:
-                await msg.answer("Could not check this group (is the bot still a member?).")
+                heading = "Could not check this group. Confirm the bot is still a member."
             chat = await app.storage.get_chat(chat_id) or chat
         with contextlib.suppress(TelegramAPIError):
-            await msg.edit_text(f"<b>{html.escape(chat.title or str(chat_id))}</b> — settings",
-                                reply_markup=ui.chat_settings_kb(chat))
+            await msg.edit_text(heading,
+                                reply_markup=help_center.controls(ui.chat_settings_kb(chat), origin))
     elif action == "recipients":
         with contextlib.suppress(TelegramAPIError):
-            await msg.edit_reply_markup(reply_markup=ui.recipients_kb(await app.storage.approved_users()))
-    elif action == "revoke" and len(parts) == 2 and parts[1].isdigit():
+            await msg.edit_text("<b>Approved recipients</b> · Select a member to revoke approval.",
+                                reply_markup=help_center.controls(ui.recipients_kb(await app.storage.approved_users(), page), origin))
+    elif (action == "revoke" and len(parts) == 2 and _INT_RE.fullmatch(parts[1])
+          and 0 < int(parts[1]) < 2**63):
         await app.storage.set_approved(int(parts[1]), False, by=cb.from_user.id)
         with contextlib.suppress(TelegramAPIError):
-            await msg.edit_reply_markup(reply_markup=ui.recipients_kb(await app.storage.approved_users()))
-        await cb.answer("Revoked")
+            await msg.edit_text("<b>Approved recipients</b> · Select a member to revoke approval.",
+                                reply_markup=help_center.controls(ui.recipients_kb(await app.storage.approved_users()), origin))
+        await _answer_callback(cb, "Revoked")
         return
-    await cb.answer()
+    await _answer_callback(cb)
 
 
 # --- inline ----------------------------------------------------------------------------------------

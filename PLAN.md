@@ -249,6 +249,16 @@ Telegram retry_after pauses new transport requests until the cooldown expires. T
 budget was selected at 360 per group per minute with a 60-per-reader-per-group limit and 25 sends per
 second globally. The simulated 301-send burst reached all 55 receivers in 14.76 seconds. Full suite: 539 passed, zero skips.
 
+### Private Help Center and overload notices — 2026-11-29
+
+Pre-deployment inspection matched the running Help implementation to release 21a1c5a by SHA-256.
+Production uses open private translation, approved inline access and private-only Stars metering. Its
+1,500-message group quota protects provider capacity independently of Stars. Help paths and controls
+were tested with restricted visitors, group readers, private users and owners. The full Windows run
+passed 550 of 551 with zero skips; the GIF distinct-frame test passed on isolated rerun. Four media
+tests that failed in an earlier overlapping run passed in the later full run. Ruff, mypy and Bandit passed.
+No provider routing, database migration or group delivery change was required.
+
 ## Known gaps / next steps
 
 * Videos and voice messages longer than `MAX_MEDIA_SECONDS` (default 1 min) are skipped.

@@ -196,10 +196,11 @@ published image on GHCR, health checks with self-healing restarts, online backup
 
 ### Personal controls and help
 
-Open `/start` or `/help` privately for buttons to change your reading language, pause/resume your own
-translations, or mute individual groups. Help has separate guides for reading, writing with `/tr`, group
-setup, and missing translations, with a return button on every guide. Changing language preserves your
-pause setting. Pausing stops automatic group translations for your account; manual `/tr` requests still work.
+Open `/help` privately for Getting Started, Private Translation, Group Translation, Write & Reply,
+Language & Settings, Troubleshooting, and More Help. Each guide opens in place and remembers its parent.
+Private help is available before approval. Personal controls, eligible groups, owner tools and Stars offers
+reflect current access. Group translations never consume a private allowance. Pausing affects automatic
+translations for your account. A one-off group `/tr` still works.
 Group-approved readers (including seen members under `/approveall`) can manage these controls even when
 private translation access is restricted. This does not grant global approval or private translation privileges.
 
@@ -225,7 +226,7 @@ private translation access is restricted. This does not grant global approval or
 | Group owner only (hidden) | `/approveall` | Enable translations for members seen in this group |
 
 Group translations need bot-owner approval, group-admin approval, or that group's `/approveall` (with
-`PRIVATE_ACCESS=approved` the whole private chat is limited to approved users).
+`PRIVATE_ACCESS=approved` private translation requires global approval; informational Help remains available).
 
 ## 🔒 Privacy & security
 

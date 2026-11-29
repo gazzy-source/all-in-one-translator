@@ -441,6 +441,11 @@ class Storage:
                               "ON CONFLICT(user_id, chat_id) DO UPDATE SET seen=1", (user_id, chat_id))
         await self.db.commit()
 
+    async def seen_in(self, user_id: int, chat_id: int) -> bool:
+        cur = await self.db.execute("SELECT 1 FROM user_chat WHERE user_id=? AND chat_id=? AND seen=1",
+                                    (user_id, chat_id))
+        return await cur.fetchone() is not None
+
     async def participants(self, chat_id: int) -> list[User]:
         cur = await self.db.execute("SELECT u.* FROM users u JOIN user_chat c ON u.user_id = c.user_id "
                                     "WHERE c.chat_id=? AND c.seen=1", (chat_id,))

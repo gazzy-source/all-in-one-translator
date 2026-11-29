@@ -55,7 +55,7 @@ def test_picker_reaches_every_language_and_keeps_selection() -> None:
         for row in ui.also_reads_kb(user, "en", page).inline_keyboard:
             for button in row:
                 data = button.callback_data or ""
-                if data.startswith("also:tog:"):
+                if data.startswith(("also:add:", "also:remove:")):
                     code = data.split(":")[2]
                     codes.add(code)
                     assert button.text.startswith("✅") == (code in user.also_reads_set)

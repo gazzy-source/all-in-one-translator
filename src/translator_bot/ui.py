@@ -33,7 +33,7 @@ def language_menu(current: str | None, prefix: str = "lang") -> InlineKeyboardMa
     pop = [lang_button(LANGUAGES[c], current, prefix) for c in codes]
     rows = _rows(pop, 3)
     rows.append([_btn("🌍 More languages A–Z ›", f"{prefix}:page:0")])
-    rows.append([_btn("‹ Help & controls", "help:home")])
+    rows.append([_btn("🌐 Help Home", "help:home")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -52,7 +52,7 @@ def language_page(page: int, current: str | None, prefix: str = "lang") -> Inlin
     if page < pages - 1:
         nav.append(_btn("Next ›", f"{prefix}:page:{page + 1}"))
     rows.append(nav)
-    rows.append([_btn("‹ Help & controls", "help:home")])
+    rows.append([_btn("🌐 Help Home", "help:home")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -97,67 +97,8 @@ def flag(code: str | None) -> str:
     return (lg.flag if lg and lg.flag else "🌐") if code else "🌐"
 
 
-def help_kb(lang: str | None = None, *, approved: bool = True, paused: bool = False) -> InlineKeyboardMarkup:
-    rows = [[_btn(f"{flag(lang)} Change language", "lang:menu"), _btn("⚙️ Settings", "me:show")]]
-    if approved:
-        rows.append([_btn("▶️ Resume mine" if paused else "⏸ Pause mine",
-                          "me:resume" if paused else "me:stop"), _btn("👥 My groups", "me:mygroups")])
-    rows += [[_btn("📖 Read translations", "help:read"), _btn("✍️ Write & reply", "help:write")],
-             [_btn("👥 Set up a group", "help:setup"), _btn("❓ Missing translations", "help:missing")],
-             [_btn("🔒 Privacy", "me:privacy"), _btn("‹ Home", "home:open")]]
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def help_topic(topic: str, max_seconds: int = 60) -> str | None:
-    return {
-        "read": (
-            "📖 <b>Read in your language</b>\n\n"
-            "Choose your reading language with /language. English readers receive Burmese → English; "
-            "Burmese readers receive English → Burmese. Each person sees only their own translations.\n\n"
-            "Open /recent to browse recent deliveries by group and topic. Use /settings → I also read to skip languages you understand. "
-            "Your chosen reading language stays selected even if you write in another language.\n\n"
-            "<b>Your controls</b>\n/pause stops automatic translations for you in every group. "
-            "/resume turns them back on. /groups lets you mute just one group. "
-            "These settings never disable translations for other members. "
-            "Reply /tr to a message for a one-off translation, even while paused."
-        ),
-        "write": (
-            "✍️ <b>Write and reply across languages</b>\n\n"
-            "In a group, reply <code>/tr</code> to a message to read it in your language. "
-            "Or send <code>/tr your text</code> to prepare a message in the group's languages. "
-            "Only you see the result; you choose whether to copy or send it.\n\n"
-            "In this private chat, send or forward a message to translate it into your reading language. "
-            "Private-chat access and usage limits apply. /buy shows available plans; "
-            "/paysupport is for payment help, and /terms explains purchases.\n\n"
-            f"Photos and stickers need readable text. Voice and video can be up to {max_seconds} seconds."
-        ),
-        "setup": (
-            "👥 <b>Set up a multilingual group</b>\n\n"
-            "1. Add the bot and make it an admin; no extra admin rights are needed.\n"
-            "2. A group admin replies <code>/approve</code> to a member. Only the group owner can use "
-            "<code>/approveall</code> for members seen in this group.\n"
-            "3. Each reader opens the bot privately and chooses /language.\n\n"
-            "Members must still belong to the group. Each can pause, resume or mute their own translations. "
-            "Group admins can use /revoke or /revokeall to withdraw their group's approvals. "
-            "The bot never posts a public translation."
-        ),
-        "missing": (
-            "❓ <b>Missing a translation?</b>\n\n"
-            "• Check /settings: are your translations paused or your reading language incorrect?\n"
-            "• Check /groups: is this group muted?\n"
-            "• Check I also read: understood languages are skipped.\n"
-            "• Use the same Telegram account that is approved and currently in the group. "
-            "Ask a group admin about /approve, or the group owner about /approveall. The bot must be an admin too.\n"
-            "• Your own messages and messages already in your language are skipped automatically. "
-            "Song requests after /play can be translated. Other commands are skipped.\n"
-            "• Telegram may miss private in-group translations while you are offline. Providers can "
-            "also be temporarily unavailable. Reply /tr to the original to request it again."
-        ),
-    }.get(topic)
-
-
 def help_back_kb() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[[_btn("‹ Help & controls", "help:home")]])
+    return InlineKeyboardMarkup(inline_keyboard=[[_btn("🌐 Help Home", "help:home")]])
 
 
 def paywall_kb(plan: Plan) -> InlineKeyboardMarkup:
@@ -177,7 +118,7 @@ def terms_text(plan: Plan) -> str:
         "• \"Lifetime\" means for as long as this bot is operated. Translations are made by AI services and may "
         "contain mistakes; delivery speed depends on Telegram and those services.\n"
         "• Problems or refund requests: /paysupport. Refunds are made in Stars to the same account.\n"
-        "• Group translations aren't sold; they're for members approved by the owner."
+        "• Group translations are free for eligible, approved group members."
     )
 
 
@@ -196,7 +137,7 @@ PRIVACY = (
     "• Recent translations stay in memory for up to 15 minutes. Pages opened here remain in your Telegram chat.\n"
     "• Purchases: Telegram processes Stars payments; the bot keeps the payment ID, amount and what it unlocked "
     "(needed for refunds) and a count of your private-chat translations.\n"
-    "/forgetme deletes your preferences and delivery records (purchases and usage counts are kept)."
+    "/forgetme deletes preferences, group-specific records and delivery history. Global approval, free passes, purchases and private usage counts are kept."
 )
 
 
@@ -226,7 +167,7 @@ def also_reads_kb(user: User, default_lang: str, page: int = 0) -> InlineKeyboar
     codes += sorted((c for c in LANGUAGES if c != mine and c not in codes), key=lambda c: LANGUAGES[c].name)
     pages = max(1, (len(codes) + PAGE - 1) // PAGE)
     page = max(0, min(page, pages - 1))
-    buttons = [_btn(("✅ " if c in picked else flag(c) + " ") + LANGUAGES[c].native, f"also:tog:{c}:{page}")
+    buttons = [_btn(("✅ " if c in picked else flag(c) + " ") + LANGUAGES[c].native, f"also:{'remove' if c in picked else 'add'}:{c}:{page}")
                for c in codes[page * PAGE:(page + 1) * PAGE]]
     nav = []
     if page:
@@ -237,15 +178,22 @@ def also_reads_kb(user: User, default_lang: str, page: int = 0) -> InlineKeyboar
                                                  [_btn("✔️ Done", "also:done")]])
 
 
-def settings_text(user: User, default_lang: str) -> str:
-    return "<b>Your settings</b>\nChoose what you receive. You can always reply /tr for a single translation."
+def _list_page(rows: list[list[InlineKeyboardButton]], page: int, route: str) -> list[list[InlineKeyboardButton]]:
+    last = max(0, (len(rows) - 1) // PAGE)
+    page = min(last, max(0, page))
+    nav = []
+    if page:
+        nav.append(_btn("‹ Previous", f"{route}:{page - 1}"))
+    if page < last:
+        nav.append(_btn("Next ›", f"{route}:{page + 1}"))
+    return rows[page * PAGE:(page + 1) * PAGE] + ([nav] if nav else [])
 
 
-def groups_kb(groups: list[tuple[Chat, bool]]) -> InlineKeyboardMarkup:
-    rows = [[_btn(("🔕 " if muted else "🔔 ") + (c.title or str(c.chat_id))[:40], f"me:mute:{c.chat_id}")]
+def groups_kb(groups: list[tuple[Chat, bool]], page: int = 0) -> InlineKeyboardMarkup:
+    rows = [[_btn(("🔕 " if muted else "🔔 ") + (c.title or str(c.chat_id))[:40], f"me:{'unmute' if muted else 'quiet'}:{c.chat_id}")]
             for c, muted in groups]
-    return InlineKeyboardMarkup(inline_keyboard=[*(rows or [[_btn("↻ Refresh", "me:groups")]]),
-                                                [_btn("‹ Help & controls", "help:home")]])
+    return InlineKeyboardMarkup(inline_keyboard=[*(_list_page(rows, page, "me:groups") or [[_btn("↻ Refresh", "me:groups")]]),
+                                                [_btn("🌐 Help Home", "help:home")]])
 
 
 # --- owner ---------------------------------------------------------------------------------------
@@ -258,10 +206,10 @@ CHAT_TOGGLES = [("enabled", "Translation"), ("text", "Text"), ("captions", "Capt
                 ("translate_bots", "Translate other bots")]
 
 
-def chats_kb(chats: list[Chat]) -> InlineKeyboardMarkup:
+def chats_kb(chats: list[Chat], page: int = 0) -> InlineKeyboardMarkup:
     rows = [[_btn(("🟢 " if c.enabled and c.bot_is_admin else "🟡 " if c.enabled else "⚪ ")
                   + (c.title or str(c.chat_id))[:40], f"own:chat:{c.chat_id}")] for c in chats]
-    return InlineKeyboardMarkup(inline_keyboard=rows or [[_btn("↻ Refresh", "own:chats")]])
+    return InlineKeyboardMarkup(inline_keyboard=_list_page(rows, page, "own:chats") or [[_btn("↻ Refresh", "own:chats")]])
 
 
 def chat_settings_kb(chat: Chat) -> InlineKeyboardMarkup:
@@ -273,7 +221,7 @@ def chat_settings_kb(chat: Chat) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def recipients_kb(users: list[User]) -> InlineKeyboardMarkup:
+def recipients_kb(users: list[User], page: int = 0) -> InlineKeyboardMarkup:
     rows = [[_btn(f"❌ {html.escape(u.first_name or '')[:24]} ({u.user_id}) · {lang_name(u.effective_lang or 'en')}",
                   f"own:revoke:{u.user_id}")] for u in users]
-    return InlineKeyboardMarkup(inline_keyboard=rows or [[_btn("↻ Refresh", "own:recipients")]])
+    return InlineKeyboardMarkup(inline_keyboard=_list_page(rows, page, "own:recipients") or [[_btn("↻ Refresh", "own:recipients")]])
