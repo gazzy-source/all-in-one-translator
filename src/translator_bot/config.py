@@ -87,7 +87,8 @@ class Settings(BaseSettings):
     queue_max: int = Field(500, alias="QUEUE_MAX", ge=10)
     per_chat_queue_max: int = Field(40, alias="PER_CHAT_QUEUE_MAX", ge=1)
     # Ephemeral-message rate limits are not documented by Telegram; this is a conservative local cap.
-    ephemeral_per_chat_per_min: int = Field(60, alias="EPHEMERAL_PER_CHAT_PER_MIN", ge=1)
+    ephemeral_per_chat_per_min: int = Field(360, alias="EPHEMERAL_PER_CHAT_PER_MIN", ge=1)
+    ephemeral_per_reader_per_min: int = Field(60, alias="EPHEMERAL_PER_READER_PER_MIN", ge=1)
     global_sends_per_s: int = Field(25, alias="GLOBAL_SENDS_PER_S", ge=1)  # Telegram: ~30/s
     inline_per_min: int = Field(30, alias="INLINE_PER_MIN", ge=1)
     private_per_min: int = Field(12, alias="PRIVATE_PER_MIN", ge=1)  # 1:1 translations per user per minute

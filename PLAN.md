@@ -236,6 +236,19 @@ ineligible for lookups and expire under the existing retention policy. Refreshin
 Private media requests receive their own error result, including when they share an in-flight extraction.
 Verification: 536 tests passed with FFmpeg, zero skips. Production held 81 legacy cache rows before rollout.
 
+## November 29 — private delivery saturation
+
+The four owner alerts contained 3,683 local group-limit failures and one final Telegram retry_after.
+A read-only 24-hour snapshot found 9,181 failed local-limit records, 16,646 successful ephemeral records,
+and one final retry_after record. In affected calendar minutes the maxima were 301 delivery records and
+55 readers. The highest individual reader count was 22 per group per calendar minute. Rows can include
+multiple originals covered by a single send or edit, so these are workload indicators.
+
+Group and reader budgets now apply together, and all transport sends and edits share a paced schedule.
+Telegram retry_after pauses new transport requests until the cooldown expires. The production aggregate
+budget was selected at 360 per group per minute with a 60-per-reader-per-group limit and 25 sends per
+second globally. The simulated 301-send burst reached all 55 receivers in 14.76 seconds. Full suite: 539 passed, zero skips.
+
 ## Known gaps / next steps
 
 * Videos and voice messages longer than `MAX_MEDIA_SECONDS` (default 1 min) are skipped.

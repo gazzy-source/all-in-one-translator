@@ -87,7 +87,8 @@ class App:
                                           default_lang=settings.default_target_lang,
                                           onboarding_required=settings.onboarding_required)
         self.transport = TelegramTransport(self.bot, global_per_s=settings.global_sends_per_s,
-                                           chat_per_min=settings.ephemeral_per_chat_per_min)
+                                           chat_per_min=settings.ephemeral_per_chat_per_min,
+                                           reader_per_min=settings.ephemeral_per_reader_per_min)
         self.deliverer = Deliverer(self.transport, self.storage, self.metrics, member_check=self._is_member)
         self.orchestrator: Orchestrator | None = None
         self.fatal = asyncio.Event()  # set by the watchdog: __main__ stops and exits non-zero

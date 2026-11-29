@@ -172,7 +172,7 @@ the same port.
 |---|---|---|
 | Gemini (flash-lite) | per-model requests/minute and /day (Google AI Studio) | local RPM/RPD guards (`GEMINI_RPM`, `GEMINI_RPD`), day rolls over at Pacific midnight like Google's; one media call covers all readers' languages; caches |
 | DeepL API Free | 1,000,000 characters/month | stops at `DEEPL_MONTHLY_CHAR_BUDGET` (950k) and routes to Gemini |
-| Telegram | undocumented limits for ephemeral messages | per-chat and global send pacing (`EPHEMERAL_PER_CHAT_PER_MIN`, `GLOBAL_SENDS_PER_S`) |
+| Telegram | undocumented limits for ephemeral messages | per-group and per-reader budgets (`EPHEMERAL_PER_CHAT_PER_MIN`, `EPHEMERAL_PER_READER_PER_MIN`), evenly paced private delivery (`GLOBAL_SENDS_PER_S`) and shared backoff after Telegram 429 responses |
 
 Voice/video/audio longer than `MAX_MEDIA_SECONDS` (60 s) are skipped. Free-tier providers may use submitted text
 to improve their services; `/privacy` tells users that the providers' own terms apply.

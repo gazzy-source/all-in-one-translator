@@ -29,7 +29,7 @@ from aiogram.types import EphemeralMessageParameters, LinkPreviewOptions, ReplyP
 from translator_bot.metrics import Metrics
 from translator_bot.recent import Recent
 from translator_bot.recipients import Recipient
-from translator_bot.resilience import KeyedLimiter, SlidingWindowLimiter
+from translator_bot.resilience import KeyedLimiter
 from translator_bot.storage import Storage
 from translator_bot.textutil import html_to_plain, sanitize_html, truncate, utf16_prefix
 
@@ -54,18 +54,54 @@ class Transport(Protocol):
 
 
 class TelegramTransport:
-    """aiogram-backed transport with global + per-chat send limiters and Telegram error mapping."""
+    """Pace private deliveries globally, with separate aggregate and per-reader ephemeral budgets."""
 
-    def __init__(self, bot: Bot, *, global_per_s: int = 25, chat_per_min: int = 60) -> None:
+    def __init__(self, bot: Bot, *, global_per_s: int = 25, chat_per_min: int = 360,
+                 reader_per_min: int = 60) -> None:
         self.bot = bot
-        self._global = SlidingWindowLimiter(global_per_s, 1.0)
+        self._interval = 1.0 / global_per_s
+        self._next_send = 0.0
+        self._resume_at = 0.0
+        self._turn = asyncio.Lock()
         self._per_chat = KeyedLimiter(chat_per_min, 60.0)
+        self._per_reader = KeyedLimiter(reader_per_min, 60.0)
 
-    async def _limit(self, chat_id: int) -> None:
-        if not await self._global.acquire(max_wait=10.0):
-            raise DeliveryError("global send limit")
-        if not await self._per_chat.get(chat_id).acquire(max_wait=20.0):
-            raise DeliveryError("chat send limit")
+    async def _limit(self, chat_id: int | None = None, user_id: int | None = None) -> None:
+        deadline = time.monotonic() + 20.0
+        try:
+            async with asyncio.timeout(20.0):
+                while True:
+                    async with self._turn:
+                        spacing = self._next_send - time.monotonic()
+                        if spacing > 0:
+                            await asyncio.sleep(spacing)
+                        now = time.monotonic()
+                        wait, reason = max(0.0, self._resume_at - now), "telegram cooldown"
+                        budgets = []
+                        if chat_id is not None:
+                            budgets = [(self._per_chat.get(chat_id), "chat send limit"),
+                                       (self._per_reader.get((chat_id, user_id)), "reader send limit")]
+                        for budget, label in budgets:
+                            delay = budget.wait_time()
+                            if delay > wait:
+                                wait, reason = delay, label
+                        if wait <= 0:
+                            # No await between testing and consuming all budgets.
+                            for budget, _ in budgets:
+                                budget.try_acquire()
+                            self._next_send = now + self._interval
+                            return
+                    if now + wait >= deadline:
+                        raise DeliveryError(reason)
+                    # A busy reader or group must not hold the global sending turn.
+                    await asyncio.sleep(wait + 0.001)
+        except TimeoutError:
+            raise DeliveryError("global send limit") from None
+
+    def _failure(self, exc: TelegramAPIError) -> DeliveryError:
+        if isinstance(exc, TelegramRetryAfter):
+            self._resume_at = max(self._resume_at, time.monotonic() + exc.retry_after)
+        return self._map(exc)
 
     @staticmethod
     def _map(exc: TelegramAPIError) -> DeliveryError:
@@ -93,7 +129,7 @@ class TelegramTransport:
 
     async def send_ephemeral(self, chat_id: int, user_id: int, text_html: str, *, reply_to: int | None,
                              thread_id: int | None) -> int:
-        await self._limit(chat_id)
+        await self._limit(chat_id, user_id)
         try:
             msg = await self.bot.send_message(
                 chat_id=chat_id, text=text_html, parse_mode="HTML",
@@ -104,32 +140,31 @@ class TelegramTransport:
                 disable_notification=True,
             )
         except TelegramAPIError as exc:
-            raise self._map(exc) from None
+            raise self._failure(exc) from None
         if not msg.ephemeral_message_id:
             log.warning("ephemeral send returned no ephemeral_message_id")
             return 0  # recorded as "no id": later edits send a fresh message instead of editing
         return int(msg.ephemeral_message_id)
 
     async def edit_ephemeral(self, chat_id: int, user_id: int, ephemeral_id: int, text_html: str) -> None:
-        await self._limit(chat_id)
+        await self._limit(chat_id, user_id)
         try:
             await self.bot.edit_ephemeral_message_text(
                 chat_id=chat_id, receiver_user_id=user_id, ephemeral_message_id=ephemeral_id, text=text_html,
                 parse_mode="HTML", link_preview_options=LinkPreviewOptions(is_disabled=True))
         except TelegramAPIError as exc:
-            raise self._map(exc) from None
+            raise self._failure(exc) from None
 
     async def send_private(self, user_id: int, text_html: str) -> int:
         if user_id <= 0:
             raise DeliveryError("not a private chat", permanent=True)
-        if not await self._global.acquire(max_wait=10.0):
-            raise DeliveryError("global send limit")
+        await self._limit()
         try:
             msg = await self.bot.send_message(chat_id=user_id, text=text_html, parse_mode="HTML",
                                               link_preview_options=LinkPreviewOptions(is_disabled=True),
                                               disable_notification=True)
         except TelegramAPIError as exc:
-            raise self._map(exc) from None
+            raise self._failure(exc) from None
         return msg.message_id
 
 
@@ -298,13 +333,19 @@ class Deliverer:
         text = b.text + "\n" + format_delivery(view)
         if len(html_to_plain(text).encode("utf-16-le")) // 2 > MAX_TEXT - 100:
             return False
-        try:
-            await self.transport.edit_ephemeral(d.chat_id, r.user_id, b.ephemeral_id, text)
-        except DeliveryError as err:
-            self._bubbles.pop(key, None)
-            if err.reason == "ephemeral_not_allowed" or err.reason.startswith("bad_request:"):
-                return False  # expired/unknown: send a fresh bubble instead
-            raise  # membership failures must never trigger another send or a DM fallback
+        for attempt in range(2):
+            try:
+                await self.transport.edit_ephemeral(d.chat_id, r.user_id, b.ephemeral_id, text)
+                break
+            except DeliveryError as err:
+                if attempt == 0 and err.retry_after is not None and err.retry_after <= 10:
+                    self.metrics.inc("delivery_retry_after")
+                    await asyncio.sleep(err.retry_after)
+                    continue
+                self._bubbles.pop(key, None)
+                if err.reason == "ephemeral_not_allowed" or err.reason.startswith("bad_request:"):
+                    return False  # expired/unknown: send a fresh bubble instead
+                raise
         b.text, b.ts = text, time.monotonic()
         b.last_message_id = max(d.message_ids)
         if key in self._bubbles:  # other readers may evict this entry while the network call awaits
@@ -381,7 +422,7 @@ class Deliverer:
                     plain = replace(d, translation_html=html.escape(html_to_plain(d.translation_html)))
                     text = format_delivery(plain, notice=notice)
                     continue
-                if err.retry_after is not None and err.retry_after <= 5 and attempt < 2:
+                if err.retry_after is not None and err.retry_after <= 10 and attempt < 2:
                     self.metrics.inc("delivery_retry_after")
                     await asyncio.sleep(err.retry_after)
                     continue
@@ -455,7 +496,7 @@ class Deliverer:
                     text = format_delivery(replace(view, translation_html=html.escape(html_to_plain(
                         view.translation_html))))
                     continue
-                if err.retry_after is not None and err.retry_after <= 5 and attempt < 2:
+                if err.retry_after is not None and err.retry_after <= 10 and attempt < 2:
                     await asyncio.sleep(err.retry_after)
                     continue
                 self.metrics.inc(f"delivery_edit.fail.{err.reason.split(':')[0]}")
