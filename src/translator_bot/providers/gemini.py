@@ -17,10 +17,13 @@ import httpx
 
 from translator_bot.languages import lang_name
 from translator_bot.prompts import (
+    TRANSLATE_MULTI_SYSTEM,
     TRANSLATE_SYSTEM,
+    TRANSLATION_MULTI_SCHEMA,
     TRANSLATION_SCHEMA,
     VISION_SCHEMA,
     VISION_SYSTEM,
+    translation_multi_payload,
     translation_user_payload,
     vision_user_text,
 )
@@ -83,6 +86,7 @@ class GeminiProvider:
         quality_model: str,
         vision_model: str,
         fallback_model: str | None = None,
+        reserve_model: str | None = None,
         fast_thinking: str = "MINIMAL",
         quality_thinking: str = "LOW",
         rpm: int = 10,
@@ -95,6 +99,9 @@ class GeminiProvider:
         self._key = api_key
         self.fast_model, self.quality_model, self.vision_model = fast_model, quality_model, vision_model
         self.fallback_model = fallback_model if fallback_model and fallback_model != fast_model else None
+        # Separate free-tier capacity used only once both text models are out of quota or rate-limited.
+        self.reserve_model = reserve_model if reserve_model and reserve_model not in {
+            fast_model, quality_model, self.fallback_model} else None
         self.fast_thinking, self.quality_thinking = fast_thinking, quality_thinking
         self._base = base_url.rstrip("/")
         self._client = client or httpx.AsyncClient(
@@ -104,7 +111,7 @@ class GeminiProvider:
         self._store = store
         self.hedge_s = hedge_s  # 0 = off
         self.hedged = 0  # requests that also asked the other model (observability)
-        models = {fast_model, quality_model, vision_model} | ({self.fallback_model} if self.fallback_model else set())
+        models = {fast_model, quality_model, vision_model} | {m for m in (self.fallback_model, self.reserve_model) if m}
         self._rpm = {m: SlidingWindowLimiter(rpm, 60.0) for m in models}
         self._rpd = {m: DailyQuota(rpd, day_fn=pacific_today) for m in models}  # Google resets at Pacific midnight
         # Feature support learned at runtime (some models reject thinkingConfig levels / store).
@@ -123,7 +130,29 @@ class GeminiProvider:
 
     # -- core request ----------------------------------------------------------------------------
     async def _generate(self, model: str, body: dict[str, Any], timeout: float, max_wait: float,
-                        hedge_s: float | None = None) -> tuple[str, dict[str, Any]]:
+                        hedge_s: float | None = None, reserve_ok: bool = True) -> tuple[str, dict[str, Any]]:
+        """Like `_generate_pair`, then the reserve model when both text models lack free capacity.
+
+        The reserve is never hedged against or used for bad requests, so a healthy Flash tier keeps every request.
+        """
+        reserve = self.reserve_model if reserve_ok else None
+        if reserve is None:
+            return await self._generate_pair(model, body, timeout, max_wait, hedge_s)
+        alt = self.fallback_model if model != self.fallback_model else self.quality_model
+        if not any(self.available(m) for m in {model, alt} if m) and self.available(reserve):
+            return reserve, await self._generate_one(reserve, copy.deepcopy(body), timeout, max_wait)
+        t0 = time.monotonic()
+        try:
+            return await self._generate_pair(model, body, timeout, max_wait, hedge_s)
+        except ProviderError as err:
+            remaining = timeout - (time.monotonic() - t0)
+            if err.kind not in (ErrorKind.QUOTA, ErrorKind.RATE_LIMITED) or remaining < 2.0:
+                raise
+            return reserve, await self._generate_one(reserve, copy.deepcopy(body), remaining,
+                                                     max_wait=min(1.0, remaining / 3))
+
+    async def _generate_pair(self, model: str, body: dict[str, Any], timeout: float, max_wait: float,
+                             hedge_s: float | None = None) -> tuple[str, dict[str, Any]]:
         """Call `model` and return (model that answered, response).
 
         Speed, using the other model (separate free-tier capacity) as the fallback:
@@ -309,6 +338,54 @@ class GeminiProvider:
             latency_ms=(time.perf_counter() - t0) * 1000, input_tokens=tin, output_tokens=tout,
         )
 
+    async def translate_many(self, job: TranslationJob, targets: list[str], *, quality: bool,
+                             timeout: float) -> dict[str, TranslationResult]:
+        """One request translates the same message into several targets (one free-tier request instead of N).
+
+        Returns only the targets the model answered; callers validate each result and translate the rest alone.
+        """
+        model = self.quality_model if quality else self.fast_model
+        est_tokens = max(256, int(len(job.text) * 1.5)) * len(targets)
+        body: dict[str, Any] = {
+            "systemInstruction": {"parts": [{"text": TRANSLATE_MULTI_SYSTEM}]},
+            "contents": [{"role": "user", "parts": [{"text": translation_multi_payload(job, targets)}]}],
+            "safetySettings": _SAFETY,
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "responseJsonSchema": TRANSLATION_MULTI_SCHEMA,
+                "maxOutputTokens": min(8192, est_tokens + 1536),
+                "temperature": 0.2,
+                "thinkingConfig": {"thinkingLevel": self.quality_thinking if quality else self.fast_thinking},
+            },
+        }
+        t0 = time.perf_counter()
+        used, data = await self._generate(model, body, timeout, max_wait=max(0.3, min(8.0, timeout - 4.0)))
+        obj, tin, tout = self._extract_json(data, self.name)
+        try:
+            src = str(obj.get("source_language") or "").strip().lower() or None
+            conf = max(0.0, min(1.0, float(obj.get("confidence", 0.0))))
+            entries = list(obj["translations"])
+        except (KeyError, TypeError, ValueError):
+            raise ProviderError(ErrorKind.INVALID_OUTPUT, self.name, "schema mismatch") from None
+        if src in ("und", "unknown"):
+            src = None
+        wanted = {t.lower(): t for t in targets}
+        latency = (time.perf_counter() - t0) * 1000
+        out: dict[str, TranslationResult] = {}
+        for e in entries:
+            if not isinstance(e, dict):
+                continue
+            target = wanted.get(str(e.get("language", "")).strip().lower())
+            if target is None or target in out:
+                continue  # unknown or duplicated language: that target is translated on its own
+            text = str(e.get("translation") or "").strip()
+            out[target] = TranslationResult(
+                needs_translation=bool(e.get("needs_translation")) and bool(text), translation=text,
+                source_lang=src, confidence=conf, provider=self.name, model=used, latency_ms=latency,
+                # usage is shared by the request; attribute it once
+                input_tokens=tin if not out else 0, output_tokens=tout if not out else 0)
+        return out
+
     # -- vision ----------------------------------------------------------------------------------
     async def read_images(self, images: list[bytes], targets: list[str], *, animated: bool,
                           caption_hint: str | None, timeout: float, audio: bytes | None = None,
@@ -339,7 +416,8 @@ class GeminiProvider:
         }
         t0 = time.perf_counter()
         # vision calls are slower (images/audio): hedge later
-        used, data = await self._generate(model, body, timeout, max_wait=3.0, hedge_s=self.hedge_s * 2)
+        used, data = await self._generate(model, body, timeout, max_wait=3.0, hedge_s=self.hedge_s * 2,
+                                          reserve_ok=False)  # reserve reading of images is unmeasured
         obj, tin, tout = self._extract_json(data, self.name)
         try:
             src = str(obj.get("source_language") or "").strip().lower() or None

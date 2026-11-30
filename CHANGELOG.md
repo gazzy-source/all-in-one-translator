@@ -16,6 +16,16 @@
   languages, cache lifetimes and what `/forgetme` removes; `/terms` reflects a disabled paywall; owner
   notices and media-length labels follow configuration; recipient names are no longer HTML-escaped in buttons.
 
+* Optional `GEMINI_BATCH_TARGETS` (off by default): group text for several reader languages uses one Gemini
+  request instead of one per language, stretching the free daily quota in mixed groups. Each language's answer
+  is validated on its own. It stays off until `bench_language_matrix.py --batched` shows no quality loss.
+
+* Owners are told once when Gemini's daily or DeepL's monthly free quota is 90% used and when it runs out.
+
+* Optional `GEMINI_RESERVE_MODEL`: a text-only model with its own free quota, used only after both Flash-Lite
+  models are out of quota or rate-limited. Off by default; Gemma 4 and Gemini 3.5 Flash did not pass the
+  benchmark (see PLAN.md).
+
 * README corrected: no language labels on group translations, no private-chat footer, per-role hidden
   commands, inline access default, current benchmark figures, temporary media files and the full command list.
 

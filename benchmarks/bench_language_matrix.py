@@ -1,6 +1,9 @@
 """LIVE language matrix: N source messages x M recipient target languages through the production path.
 
-    python benchmarks/bench_language_matrix.py [--targets en,hi,es,ar,ru,ja] [--pause 1.5]
+    python benchmarks/bench_language_matrix.py [--targets en,hi,es,ar,ru,ja] [--pause 1.5] [--batched]
+
+--batched sends each message to all its Gemini-routed targets in one request first (GEMINI_BATCH_TARGETS);
+compare its summary with an unbatched run: same checks, plus the number of Gemini requests spent.
 
 For every (message, target) it checks automatically:
   * gate        - message already in the target language is skipped; otherwise translated
@@ -49,6 +52,7 @@ async def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--targets", default="en,hi,es,ar,ru,ja")
     ap.add_argument("--pause", type=float, default=1.5)
+    ap.add_argument("--batched", action="store_true", help="one Gemini request per message for all targets")
     args = ap.parse_args()
     targets = args.targets.split(",")
     s = load_settings()
@@ -62,10 +66,20 @@ async def main() -> None:
         d = DeepLProvider(s.deepl_api_key.get_secret_value())
         await d.load_languages()
         providers["deepl"] = d
-    det = LanguageDetector()
-    orch = Orchestrator(providers, Metrics())
+    det = LanguageDetector(wordlist=s.detector_wordlist)
+    metrics = Metrics()
+    orch = Orchestrator(providers, metrics)
     rows = []
     for src_lang, text in SOURCES:
+        if args.batched:
+            items = []
+            for tgt in targets:
+                d1 = det.detect(text, tgt)
+                if d1.verdict is not Verdict.TARGET:
+                    items.append((TranslationJob(text, tgt, source_hint=d1.lang if d1.verdict is Verdict.OTHER else None,
+                                                 romanized=d1.romanized, mixed=d1.mixed,
+                                                 unsure=d1.verdict is Verdict.UNSURE), d1))
+            await orch.prefetch(items)
         for tgt in targets:
             d0 = det.detect(text, tgt)
             same = src_lang == tgt
@@ -104,9 +118,13 @@ async def main() -> None:
         "entity_violations": sum(bool(r["entities_missing"]) for r in tr),
         "providers": dict(Counter(r["provider"] for r in tr)),
         "p50_ms": sorted(r["ms"] for r in tr)[len(tr) // 2] if tr else None,
+        "batched": args.batched,
+        "gemini_requests": (sum(q["rpd_used"] for q in providers["gemini"].quota_snapshot().values())
+                            if "gemini" in providers else 0),
+        "prefetch": {k: v for k, v in metrics.counters.items() if k.startswith("prefetch.")},
     }
     print(json.dumps(summary, indent=2))
-    out_path = Path(__file__).parent / "results" / f"language-matrix-{time.strftime('%Y%m%d-%H%M%S')}.json"
+    out_path = Path(__file__).parent / "results" / f"language-matrix-{'batched-' if args.batched else ''}{time.strftime('%Y%m%d-%H%M%S')}.json"
     out_path.write_text(json.dumps({"summary": summary, "rows": rows}, ensure_ascii=False, indent=2), "utf-8")
     print(f"wrote {out_path}")
     for p in providers.values():

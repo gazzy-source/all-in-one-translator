@@ -29,6 +29,7 @@ from translator_bot.pipeline import Pipeline
 from translator_bot.providers.base import TranslationProvider, VisionProvider
 from translator_bot.providers.deepl import DeepLProvider
 from translator_bot.providers.gemini import GeminiProvider
+from translator_bot.quota_watch import QuotaWatch
 from translator_bot.recipients import MembershipCache, RecipientResolver
 from translator_bot.resilience import KeyedLimiter
 from translator_bot.storage import Storage
@@ -97,6 +98,7 @@ class App:
         self.providers: dict[str, TranslationProvider] = {}
         self.gemini: GeminiProvider | None = None
         self.deepl: DeepLProvider | None = None
+        self.quota_watch = QuotaWatch()
         self.context = ContextStore(settings.context_messages, settings.context_ttl_s)
         self.membership = MembershipCache(self._is_member)
         self.resolver = RecipientResolver(self.storage, self.membership, settings.owner_ids,
@@ -135,7 +137,8 @@ class App:
             self.gemini = GeminiProvider(
                 self.s.gemini_api_key.get_secret_value(), fast_model=self.s.gemini_fast_model,
                 quality_model=self.s.gemini_quality_model, vision_model=self.s.gemini_vision_model,
-                fallback_model=self.s.gemini_fallback_model, fast_thinking=self.s.gemini_fast_thinking,
+                fallback_model=self.s.gemini_fallback_model, reserve_model=self.s.gemini_reserve_model,
+                fast_thinking=self.s.gemini_fast_thinking,
                 quality_thinking=self.s.gemini_quality_thinking, rpm=self.s.gemini_rpm, rpd=self.s.gemini_rpd, store=self.s.gemini_store,
                 hedge_s=self.s.gemini_hedge_s, base_url=self.s.gemini_base_url)
             self.providers["gemini"] = self.gemini
@@ -186,7 +189,7 @@ class App:
             log.error("Gemini model listing failed", extra={"error": str(exc)[:160]})
             return
         for m in {self.s.gemini_fast_model, self.s.gemini_quality_model, self.s.gemini_vision_model,
-                  self.s.gemini_fallback_model}:
+                  self.s.gemini_fallback_model, self.s.gemini_reserve_model}:
             if not m:
                 continue
             if m not in available:
@@ -256,6 +259,8 @@ class App:
                                          f"{shed - reported_shed}. Check /status.")
                 reported_shed = shed
                 next_notice = now + 900
+            for notice in self.quota_watch.pending(self.gemini, self.deepl):
+                await self.notify_owners(notice)
             strikes = 0 if h["ok"] else strikes + 1
             if strikes >= 2:
                 problems = h["problems"]

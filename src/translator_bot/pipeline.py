@@ -20,7 +20,7 @@ from aiogram.types import Message
 from translator_bot.config import Settings
 from translator_bot.context import ContextStore
 from translator_bot.delivery import BUBBLE_WINDOW_S, Deliverer, Delivery
-from translator_bot.detect import LanguageDetector, Verdict
+from translator_bot.detect import Detection, LanguageDetector, Verdict
 from translator_bot.eligibility import Eligible, Kind, Skip, classify, sender_id, sender_name
 from translator_bot.languages import LANGUAGES, same_language
 from translator_bot.media.processor import AUDIO_KINDS, MediaProcessor, MediaReadError, MediaText
@@ -631,10 +631,31 @@ class Pipeline:
             else:  # new message, or an edit that must not overwrite a burst's shared ephemeral
                 await self.deliverer.deliver(d, rs, show_original=bool(meta.settings.get("show_original")))
 
+        if len(by_lang) > 1 and self.s.gemini_batch_targets:
+            await self._prefetch_languages(meta, text_html, plain, by_lang, glossary)
         await asyncio.gather(*(one(lang, rs) for lang, rs in by_lang.items()), return_exceptions=False)
         for it in items:
             await self.storage.update_message(meta.chat_id, it.message_id, status="done")
         self.metrics.observe("pipeline_text_ms", (time.perf_counter() - t0) * 1000)
+
+    async def _prefetch_languages(self, meta: UnitMeta, text_html: str, plain: str,
+                                  by_lang: dict[str, list[Recipient]], glossary: tuple[tuple[str, str], ...]) -> None:
+        """Ask Gemini once for every reader language that would otherwise cost one request each. The per-language
+        path below then finds those translations in the cache; anything not cached is translated as before."""
+        try:
+            items: list[tuple[TranslationJob, Detection | None]] = []
+            for lang, rs in by_lang.items():
+                if not await self._filter_readers(plain, lang, rs):
+                    continue
+                det = await asyncio.to_thread(self.detector.detect, plain, lang)
+                if det.verdict is Verdict.TARGET:
+                    continue
+                items.append((self._job(meta, text_html, plain, lang, det.verdict, det.lang, det.romanized,
+                                        det.mixed, "chat", glossary), det))
+            if len(items) > 1:
+                await self.orch.prefetch(items, scope=str(meta.chat_id))
+        except Exception:
+            log.warning("multi-language prefetch failed", exc_info=True)  # the per-language path still runs
 
     async def _process_media(self, msg: Message, el: Eligible, meta: UnitMeta, *, edited: bool = False) -> None:
         async with self._message_locks(meta.chat_id, [msg.message_id]):

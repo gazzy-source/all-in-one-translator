@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 
 from tests.conftest import FakeProvider
 from translator_bot.detect import Detection, Verdict
@@ -232,3 +233,58 @@ async def test_persian_chat_readings_defer_when_the_subject_may_not_be_a_person(
     ]:
         res = await o.translate(job, det(lang="fa"))
         assert res and res.translation == expected, job
+
+
+async def test_prefetch_translates_all_gemini_targets_in_one_request() -> None:
+    g = FakeProvider("gemini")
+    o = orch(gemini=g)
+    base = TranslationJob("que onda wey", "en", "es")
+    items = [(base, det()), (TranslationJob("que onda wey", "hi", "es"), det()),
+             (TranslationJob("que onda wey", "fr", "es"), det())]
+    assert await o.prefetch(items, scope="-1") == 3
+    assert g.multi_calls == 1 and len(g.jobs) == 3
+    for job, d in items:
+        res = await o.translate(job, d, scope="-1")
+        assert res is not None and res.translation == f"[{job.target}] que onda wey"
+    assert len(g.jobs) == 3  # served from the cache: no further requests
+
+
+async def test_prefetch_leaves_invalid_or_deepl_targets_to_the_normal_path() -> None:
+    g, d = FakeProvider("gemini"), FakeProvider("deepl", supported={"es", "en", "hi"})
+    g.overrides["que onda wey"] = "kya scene hai"  # Latin script: invalid for Hindi, fine for English
+    o = orch(gemini=g, deepl=d)
+    clean = "Vamos a la playa mañana por la tarde"
+    items = [(TranslationJob("que onda wey", "en", "es"), det()), (TranslationJob("que onda wey", "hi", "es"), det()),
+             (TranslationJob(clean, "en", "es"), det())]
+    assert await o.prefetch(items, scope="-1") == 1  # only English passed validation
+    assert g.multi_calls == 1 and [j.target for j, _ in g.jobs] == ["en", "hi"]  # clean prose stays on DeepL
+    await o.translate(items[1][0], det(), scope="-1")
+    assert len(g.jobs) > 2  # Hindi was translated again on its own
+    single = orch(gemini=FakeProvider("gemini"))
+    assert await single.prefetch(items[:1], scope="-1") == 0  # one target: no batch request
+
+
+async def test_prefetch_failure_is_silent_and_keeps_targets_translatable() -> None:
+    g = FakeProvider("gemini")
+    g.fail = [ErrorKind.QUOTA]
+    o = orch(gemini=g)
+    items = [(TranslationJob("que onda wey", t, "es"), det()) for t in ("en", "hi")]
+    assert await o.prefetch(items, scope="-1") == 0
+    res = await o.translate(items[0][0], det(), scope="-1")
+    assert res is not None and res.translation == "[en] que onda wey"
+
+
+async def test_prefetch_does_not_cache_a_target_named_as_the_source() -> None:
+    """One shared source label must not silence a reader of that language on code-switched text."""
+    g = FakeProvider("gemini")
+    o = orch(gemini=g)
+    items = [(TranslationJob("que onda bro, see you", t, "es", mixed=True), det(mixed=True)) for t in ("en", "es")]
+    g.overrides["que onda bro, see you"] = "what's up bro, see you"
+    real = g.translate
+
+    async def labelled(job: TranslationJob, *, quality: bool, timeout: float) -> TranslationResult:
+        res = await real(job, quality=quality, timeout=timeout)
+        return replace(res, source_lang="en")  # the batch names English for every target
+
+    g.translate = labelled  # type: ignore[method-assign]
+    assert await o.prefetch(items, scope="-1") == 1  # Spanish cached; English left to its own request

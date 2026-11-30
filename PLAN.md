@@ -340,6 +340,41 @@ p50 320 ms. Four readings were local and 18 came from DeepL. Every output was id
 the reference meaning on reading. Gemini served none: the free-tier quota was exhausted (429
 RESOURCE_EXHAUSTED, confirmed by `scripts/provider_smoke.py`), so this run does not measure Gemini quality.
 
+Free reserve-model trial (same day, free key, `--route gemini-fast --pause 4`). `GEMINI_RESERVE_MODEL` was
+added: a text-only model with its own quota, used only after both Flash-Lite models are out of quota or
+rate-limited. It stays unset because no candidate improved the product:
+
+* `gemma-4-26b-a4b-it`: 503 UNAVAILABLE on 12/22 Persian and 28/43 general requests. Successful outputs
+  inferred gender (“He said he'll be late”), added content (“…you're a lifesaver”) and made a formal Persian
+  request casual. `gemma-4-31b-it` took 22 s for one sentence.
+* `gemini-3.5-flash`: 5 timeouts at 20 s, then the free daily quota ran out after about 17 requests (general
+  corpus 0/43). Of 15 Persian outputs it was more natural for casual Persian and sarcasm, but it inferred
+  gender (“He's got the keys”, “He said he'll be late”) and rendered “قابل نداره” as “It's on the house”, which
+  promises a free purchase.
+* `gemini-3.6-flash` 8.6 s; `gemini-3.7-flash` and `gemini-3.8-flash` gave no answer within 40 s.
+
+Results: `translation-persian_conversation-gemini-fast-20261130-125122.json` and `-130009.json`,
+`translation-translation_corpus-gemini-fast-20261130-125526.json` and `-130326.json`.
+
+Keeping the bot running inside free quota (same day). Gemini text translations were one request per reader
+language, while media already used one request for all languages. Group text with two or more reader
+languages now makes one multi-target Gemini request (`Orchestrator.prefetch`, `GeminiProvider.translate_many`)
+for the targets whose normal first route is Gemini. Each answer passes the same validation before it is
+cached; anything else is translated by the existing per-language path, so routing and fallbacks are unchanged.
+Tests verify one request for two readers in a simulated group. The feature is behind `GEMINI_BATCH_TARGETS`
+(default off). A target whose shared source label equals its own language is not cached, so a code-switched
+message cannot silence that reader. To enable it, run `python -m benchmarks.bench_language_matrix` and the same
+command with `--batched` after the Gemini quota resets; switch the default only if right language, native
+script, entity checks and a meaning read of the outputs match the unbatched run. Owners are now told once when Gemini's daily or DeepL's monthly free quota
+is 90% used and again when it runs out (`quota_watch.py`); previously translations stopped silently.
+
+An offline last-resort translator was evaluated and rejected. Argos Translate models run directly with
+CTranslate2/SentencePiece (avoiding the `argostranslate` package, which pulls in stanza/torch and spaCy). On the
+18 Persian→English benchmark cases the fa→en model (v1.5, 118 MB) scored chrF 34.1 against 70.4 for the
+current output, at p50 157 ms on CPU. It changed meanings (“25,000 tomans per person” → “Twenty-five thousand
+people”; “they have the keys” → “The key is not before me”), invented gender (“She said”), left Finglish
+untranslated and replaced emoji with “⁇”. Delivering that would be worse than no translation.
+
 README/Help audit (same day): every README and Help claim was checked against the code. Fixed in code:
 group-admin `/revoke` reported success when bot-owner approval or `/approveall` still applied; group
 controls accepted stale admin approval from groups the bot or reader had left; `/tr` offered Send to

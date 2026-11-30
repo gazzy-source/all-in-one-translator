@@ -19,7 +19,7 @@ from typing import Literal
 
 from translator_bot import persian
 from translator_bot.detect import Detection, Verdict
-from translator_bot.languages import LANGUAGES
+from translator_bot.languages import LANGUAGES, same_language
 from translator_bot.metrics import Metrics
 from translator_bot.providers.base import (
     RETRYABLE,
@@ -221,6 +221,63 @@ class Orchestrator:
             raise
         finally:
             self._inflight.pop(key, None)
+
+    async def prefetch(self, items: list[tuple[TranslationJob, Detection | None]], *, scope: str = "",
+                       purpose: Purpose = "group", timeout: float = 8.0) -> int:
+        """Translate one message for several targets in a single Gemini request and cache the results.
+
+        Only targets whose normal first route is Gemini take part, so routing is unchanged. Each answer passes
+        the same checks `translate` applies; anything else is left uncached and translated on its own later.
+        Returns how many targets were cached. Never raises for provider problems.
+        """
+        gemini = self.providers.get("gemini")
+        many = getattr(gemini, "translate_many", None)
+        if gemini is None or many is None or not self.breakers["gemini"].allow():
+            return 0
+        groups: list[tuple[TranslationJob, bool, list[tuple[TranslationJob, str]]]] = []
+        for job, det in items:
+            key = cache_key(job, scope, bool(job.context or job.reply_to))
+            if self.cache.get(key) is not None or key in self._inflight:
+                continue
+            if det and det.lang == "fa" and det.verdict is Verdict.OTHER and persian.english_chat(job) is not None:
+                continue
+            routes = self.route(job, det, purpose)
+            if not routes or routes[0].provider != "gemini":
+                continue
+            shape = replace(job, target="")
+            for g in groups:
+                if g[0] == shape and g[1] == routes[0].quality:
+                    g[2].append((job, key))
+                    break
+            else:
+                groups.append((shape, routes[0].quality, [(job, key)]))
+        cached = 0
+        for shape, quality, members in groups:
+            if len(members) < 2:
+                continue  # a single target gains nothing over the normal path
+            self.metrics.inc("prefetch.calls")
+            try:
+                results = await many(shape, [j.target for j, _ in members], quality=quality,
+                                     timeout=min(timeout, self.provider_timeout))
+            except ProviderError as err:
+                self.metrics.inc(f"prefetch.error.{err.kind.value}")
+                continue
+            if results:
+                first = next(iter(results.values()))
+                self.metrics.add_usage(first.provider, first.model, first.input_tokens, first.output_tokens, 0)
+            for job, key in members:
+                res = results.get(job.target)
+                # One source label is shared by all targets; on code-switched text it may name this target's
+                # language and silence its reader. The single-target prompt decides that case on its own.
+                if (res is None or not res.needs_translation or res.confidence < self.min_confidence
+                        or (res.source_lang and same_language(res.source_lang, job.target)) or validate(job, res)):
+                    self.metrics.inc("prefetch.left_to_single")
+                    continue
+                self.cache.put(key, res)
+                self.metrics.inc(f"translations.{res.provider}.{res.model}")
+                cached += 1
+        self.metrics.inc("prefetch.cached", cached)
+        return cached
 
     async def _translate_uncached(self, job: TranslationJob, det: Detection | None, purpose: Purpose,
                                   deadline_s: float) -> TranslationResult | None:

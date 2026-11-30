@@ -9,7 +9,7 @@ import asyncio
 import itertools
 import time
 from collections.abc import AsyncGenerator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import pytest
@@ -234,6 +234,7 @@ class FakeProvider:
         self.supported = supported
         self.latency = latency
         self.confidence = 0.9
+        self.multi_calls = 0
 
     def supports(self, source: str | None, target: str) -> bool:
         return self.supported is None or (target in self.supported and (source is None or source in self.supported))
@@ -248,6 +249,19 @@ class FakeProvider:
         out = self.overrides.get(plain) or DICTIONARY.get((plain, job.target)) or f"[{job.target}] {plain}"
         return TranslationResult(True, out, job.source_hint or "es", self.confidence, self.name,
                                  "quality" if quality else "fast")
+
+    async def translate_many(self, job: TranslationJob, targets: list[str], *, quality: bool,
+                             timeout: float) -> dict[str, TranslationResult]:
+        """Gemini's multi-target request: one call, recorded per target in `jobs` like single calls."""
+        if self.name != "gemini":
+            raise AttributeError("translate_many")
+        self.multi_calls += 1
+        if self.fail:
+            raise ProviderError(self.fail.pop(0), self.name, "scripted failure")
+        out = {}
+        for t in targets:
+            out[t] = await self.translate(replace(job, target=t), quality=quality, timeout=timeout)
+        return out
 
     async def health_check(self) -> bool:
         return True
