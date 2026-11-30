@@ -112,10 +112,11 @@ No bot-owner involvement is needed (`ENABLE_NEW_GROUPS=all`, the default): **any
 3. That's it: readers get translations right away, in the language they write in (or their Telegram app
    language); they can pick another one anytime: private chat → `/language`.
 4. Writing back: reply `/tr` to any message for a private translation; `/tr your text` gives it in the group's
-   languages with Copy / Send. `@bot text` works too.
+   languages with Copy (and Send for readers with inline access). `@bot text` works for bot-owner-approved
+   readers by default (`INLINE_ACCESS=everyone` opens it to all).
 
 The bot owner still gets a short notice for each new group (`/chats` can switch any group off), and
-`ENABLE_NEW_GROUPS=owner_added` restores "only groups the owner adds".
+`ENABLE_NEW_GROUPS=owner_added` restores "only groups the owner adds"; `none` starts every new group disabled.
 
 **Private chat:** anyone can also send the bot text, stickers, GIFs, photos, videos or voice notes privately and get
 a translation back (`PRIVATE_ACCESS=everyone`, the default). Users who aren't approved are capped per day

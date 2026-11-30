@@ -1143,3 +1143,18 @@ async def test_throttled_reader_can_open_catch_up_from_help(h: Harness, monkeypa
     await feed(h, **press(HINDI, page))
     assert "unavailable" in last_edit()["text"]
     assert not h.tg.public_group_output()
+
+
+async def test_write_in_language_can_return_to_automatic(h: Harness) -> None:
+    from tests.test_billing import feed, press
+
+    await feed(h, **press(OWNER, "ilang:menu"))
+    menu = str(next(c.params for c in reversed(h.tg.calls) if c.method == "EditMessageText")["reply_markup"])
+    assert "✅ ↺ Automatic" in menu and "✅ English" not in menu  # unset is automatic, not a chosen English
+    await feed(h, **press(OWNER, "ilang:set:hi"))
+    user = await h.app.storage.get_user(OWNER)
+    assert user is not None and user.inline_lang == "hi"
+    await feed(h, **press(OWNER, "ilang:auto"))
+    user = await h.app.storage.get_user(OWNER)
+    assert user is not None and user.inline_lang is None
+    assert h.tg.public_group_output() == []

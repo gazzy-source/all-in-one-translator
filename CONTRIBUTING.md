@@ -29,7 +29,7 @@ python -m translator_bot
 pytest                      # all providers and Telegram are mocked; no secrets needed
 ruff check src tests
 mypy                        # strict
-bandit -c pyproject.toml -r src
+bandit -q -c pyproject.toml -r src
 ```
 
 ## Code guidelines

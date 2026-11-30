@@ -68,7 +68,7 @@ def controls(kb: InlineKeyboardMarkup, path: str, *, group: bool = True) -> Inli
             data = b.callback_data or ""
             if data in {"help:home", "home:open", "me:privacy"}:
                 continue
-            if not group and data.startswith(("me:groups", "me:stop", "me:resume", "me:dm", "also:")):
+            if not group and data.startswith(("me:groups", "me:stop", "me:resume", "me:dm", "me:orig", "also:")):
                 continue
             new.append(btn(b.text, data + "~" + path))
         if new:
@@ -122,8 +122,9 @@ def render(path: str, r: Reader, s: Settings, plan: billing.Plan) -> tuple[str, 
     elif page == "private":
         body = ("Send or forward text here. I detect its language and translate into yours. "
                 "Text already in your language may be skipped." if r.private else access + " Group approval is separate.")
-        body += ("\n\nYou can also send a screenshot, sticker, GIF, voice note or video." if s.media_enabled
-                 else "\n\nMedia translation is switched off. Send text instead.")
+        if r.private:
+            body += ("\n\nYou can also send a screenshot, sticker, GIF, voice note or video." if s.media_enabled
+                     else "\n\nMedia translation is switched off. Send text instead.")
         language()
         links("media", "dm")
     elif page == "group":
@@ -153,16 +154,19 @@ def render(path: str, r: Reader, s: Settings, plan: billing.Plan) -> tuple[str, 
     elif page == "write":
         body = ("Reply <code>/tr</code> to a group message to read it, even while paused. To compose a reply, "
                 "try <code>/tr Thanks for the update</code> in an enabled group where you’re approved. "
-                "The preview is personal. Copy puts text on your clipboard. Send opens the inline picker. Select a result to share it.")
+                "The preview is personal. Copy puts up to 256 characters on your clipboard.")
+        body += (" Send opens the inline picker. Select a result to share it." if r.inline else
+                 " Sharing through inline mode requires approval from a bot owner, so use Copy.")
         links("inline")
     elif page == "inline":
         handle = "@" + html.escape(r.username) if r.username else "the bot’s @username"
         body = (f"In a chat, type {handle} followed by a space and your text. Select a translation "
-                "to send it into that chat. You can change the inline target separately in Settings."
+                "to send it into that chat. Write-in language in Settings picks the language; automatic uses "
+                "your groups’ languages."
                 if r.inline else "Inline translation requires approval from a bot owner. Group approval alone "
                 "doesn’t unlock it.")
         if can_set and r.inline:
-            action("✍️ Inline target", "ilang:menu")
+            action("✍️ Write-in language", "ilang:menu")
     elif page in {"prefs", "wrong"}:
         lang = html.escape(lang_name(user.effective_lang or s.default_target_lang))
         body = f"Reading language · <b>{lang}</b> ({'chosen by you' if user.lang else 'automatic'})."
@@ -187,7 +191,9 @@ def render(path: str, r: Reader, s: Settings, plan: billing.Plan) -> tuple[str, 
         body = ("Confirm you’re a current member and approved in this group. The group must be enabled and the bot "
                 "must be an administrator. Check pause, group mute and languages you already read.\n\n"
                 "Your own messages, emoji-only messages and understood languages can be skipped. "
-                "If Telegram missed a translation, reply /tr to the original.")
+                "If Telegram missed a translation, reply /tr to the original."
+                + (f" A busy group can reach its daily limit of {s.group_daily_limit:,} translations; automatic "
+                   "translations there resume at midnight UTC, and /tr still works." if s.group_daily_limit else ""))
         if r.group:
             action("👥 My Groups", "me:groups")
             if user.paused:
@@ -195,7 +201,9 @@ def render(path: str, r: Reader, s: Settings, plan: billing.Plan) -> tuple[str, 
     elif page == "delay":
         body = ("Fast conversations can fill the translation queue. Telegram or the translation service may "
                 "also ask the bot to wait. Give it a moment, then reply /tr to the original. "
-                "Open /recent here to read translations held back by a send limit.")
+                "Open /recent here to read translations held back by a send limit."
+                + (f" If a group reached its daily limit of {s.group_daily_limit:,} translations, automatic "
+                   "translations there resume at midnight UTC." if s.group_daily_limit else ""))
         if r.group:
             action("Recent translations", "recent:menu:0")
     elif page == "dm":
@@ -221,7 +229,7 @@ def render(path: str, r: Reader, s: Settings, plan: billing.Plan) -> tuple[str, 
         if paid_help:
             links("plans")
     elif page == "privacy":
-        body = ui.PRIVACY.partition("\n")[2]
+        body = ui.privacy_text(s.cache_ttl_days, s.message_map_retention_h).partition("\n")[2]
     elif page == "plans":
         exempt = billing.is_exempt(plan, is_owner=r.owner, user=user)
         body = ("Your private translations are free and unlimited." if exempt else billing.status_line(plan, user))
@@ -236,8 +244,8 @@ def render(path: str, r: Reader, s: Settings, plan: billing.Plan) -> tuple[str, 
         body = ui.terms_text(plan).partition("\n")[2]
     elif page == "commands":
         body = ("Here in private chat, /language chooses your reading language and /settings opens preferences. "
-                "/groups manages group mutes. /recent browses recent translations.\n\n"
-                "In an enabled group, reply /tr to the message you want to read.")
+                + ("/groups manages group mutes. /recent browses recent translations.\n\n" if r.group else "\n\n")
+                + "In an enabled group, reply /tr to the message you want to read.")
     elif page == "admin":
         body = "Choose a task. Run account management commands in this private chat."
         links("manage", "ops")

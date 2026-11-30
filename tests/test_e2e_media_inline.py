@@ -335,3 +335,16 @@ async def test_media_retry_reports_current_outcome(mh: Harness, monkeypatch: pyt
     first, second = mh.tg.dms_to(OUTSIDER)
     assert "took too long" in first.params["text"]
     assert "couldn't find any text" in second.params["text"]
+
+
+async def test_tr_text_offers_send_only_with_inline_access(mh: Harness) -> None:
+    """Send opens inline mode; a reader approved only by this group's admins would get a locked picker."""
+    await mh.app.storage.set_chat_approved(OUTSIDER, GROUP_ID, True, by=OWNER)
+    await mh.app.storage.upsert_user(OUTSIDER, lang="en")
+    cmd = group_message("/tr That's crazy hahaha 😂", sender=OUTSIDER)  # OWNER reads Spanish
+    cmd["entities"] = [{"type": "bot_command", "offset": 0, "length": 3}]
+    await mh.send(cmd)
+    await mh.idle()
+    rows = mh.tg.ephemeral_edits_to(OUTSIDER)[-1].params["reply_markup"]["inline_keyboard"]
+    assert all("copy_text" in b for b in rows[0]) and len(rows) == 1
+    assert mh.tg.public_group_output() == []

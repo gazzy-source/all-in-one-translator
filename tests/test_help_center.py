@@ -76,3 +76,29 @@ def test_large_recipient_lists_have_bounded_pages() -> None:
     assert first.inline_keyboard[-1][0].callback_data == "own:recipients:1"
     assert last.inline_keyboard[-2][0].callback_data == "own:revoke:150"
     assert last.inline_keyboard[-1][0].callback_data == "own:recipients:7"
+
+
+def test_help_and_settings_promise_only_what_the_reader_can_do(tmp_path: Path) -> None:
+    from translator_bot import ui
+    from translator_bot.storage import Chat
+
+    s = make_settings(tmp_path)
+    private_only = help_center.Reader(User(10), False, True, False, True, "bot")
+    _text, kb = help_center.render("prefs", private_only, s, billing.Plan(enabled=False))
+    data = [b.callback_data or "" for row in kb.inline_keyboard for b in row]
+    assert not any(d.startswith("me:orig") for d in data)  # private replies never quote the original
+    group_only = help_center.Reader(User(11), True, False, False, False, "bot")
+    text, _kb = help_center.render("write", group_only, s, billing.Plan(enabled=False))
+    assert "Send opens the inline picker" not in text and "use Copy" in text
+    text, _kb = help_center.render("commands", help_center.Reader(User(12), False, False, False, False, "bot"), s,
+                                   billing.Plan(enabled=False))
+    assert "/groups" not in text
+    assert "Automatic" in str(ui.settings_kb(User(13), "en"))
+    labels = str(ui.chat_settings_kb(Chat(-1, settings={}), 120))
+    assert "≤2 min" in labels and "≤1 min" not in labels
+    assert "≤90 s" in str(ui.chat_settings_kb(Chat(-1, settings={}), 90))
+    assert "A&B" in str(ui.recipients_kb([User(14, first_name="A&B")])) and "&amp;" not in str(
+        ui.recipients_kb([User(14, first_name="A&B")]))
+    assert "free here" in ui.terms_text(billing.Plan(enabled=False))
+    privacy = ui.privacy_text(30, 48)
+    assert "video frames and voice audio may be sent to Google Gemini" in privacy and "30 days" in privacy

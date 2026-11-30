@@ -339,6 +339,15 @@ already-Persian cases skipped, 0 errors, 0 silent misses, 0 entity violations, s
 p50 320 ms. Four readings were local and 18 came from DeepL. Every output was identical to the 11:25 run and kept
 the reference meaning on reading. Gemini served none: the free-tier quota was exhausted (429
 RESOURCE_EXHAUSTED, confirmed by `scripts/provider_smoke.py`), so this run does not measure Gemini quality.
+
+README/Help audit (same day): every README and Help claim was checked against the code. Fixed in code:
+group-admin `/revoke` reported success when bot-owner approval or `/approveall` still applied; group
+controls accepted stale admin approval from groups the bot or reader had left; `/tr` offered Send to
+readers without inline access; the write-in language picker showed English as chosen when unset and could
+not return to automatic; changing it left `/tr` targets cached for 5 minutes. Text corrected: privacy
+(media to Gemini, stored names/languages, cache lifetimes), `/forgetme`, `/terms` with the paywall off,
+daily-limit help, owner notices by policy, media-length labels, README examples, commands and figures.
+
 ## Known gaps / next steps
 
 * Videos and voice messages longer than `MAX_MEDIA_SECONDS` (default 1 min) are skipped.

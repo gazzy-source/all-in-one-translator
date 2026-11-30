@@ -33,6 +33,8 @@ def language_menu(current: str | None, prefix: str = "lang") -> InlineKeyboardMa
     pop = [lang_button(LANGUAGES[c], current, prefix) for c in codes]
     rows = _rows(pop, 3)
     rows.append([_btn("🌍 More languages A–Z ›", f"{prefix}:page:0")])
+    if prefix == "ilang":
+        rows.append([_btn(("✅ " if current is None else "") + "↺ Automatic (your groups’ languages)", "ilang:auto")])
     rows.append([_btn("🌐 Help Home", "help:home")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -109,6 +111,11 @@ def paywall_kb(plan: Plan) -> InlineKeyboardMarkup:
 
 
 def terms_text(plan: Plan) -> str:
+    if not plan.enabled:
+        return ("<b>Terms</b>\n• Private-chat translations are free here; nothing is sold.\n"
+                "• Translations are made by AI services and may contain mistakes; delivery speed depends on "
+                "Telegram and those services.\n"
+                "• Group translations are free for eligible, approved group members.")
     return (
         "<b>Terms of purchase</b>\n"
         f"• Everyone gets {plan.free:,} free private-chat translations. After that: {plan.pack_size:,} more for "
@@ -122,23 +129,30 @@ def terms_text(plan: Plan) -> str:
     )
 
 
-PRIVACY = (
-    "<b>Privacy</b>\n"
-    "• To translate, the bot receives group messages (as an admin) and what you send it here. Message text "
-    "is processed in memory, never written to disk, and never logged.\n"
-    "• Text that needs translating is sent to the translation services (DeepL, Google Gemini); their privacy "
-    "terms apply to what they receive.\n"
-    "• Media (stickers, GIFs, photos, voice notes, videos) is downloaded temporarily, processed and "
-    "deleted immediately. Text recognized in stickers/GIFs is cached by Telegram file id for reuse.\n"
-    "• Stored: your user ID, chosen languages, pause/mute settings, approval status, and message/delivery "
-    "IDs (no content) for up to 48 h to handle edits and avoid duplicates.\n"
-    "• Translations are shown only to you via Telegram ephemeral messages. Telegram may not deliver them when "
-    "you're offline and may remove them later; this is not end-to-end encryption.\n"
-    "• Recent translations stay in memory for up to 15 minutes. Pages opened here remain in your Telegram chat.\n"
-    "• Purchases: Telegram processes Stars payments; the bot keeps the payment ID, amount and what it unlocked "
-    "(needed for refunds) and a count of your private-chat translations.\n"
-    "/forgetme deletes preferences, group-specific records and delivery history. Global approval, free passes, purchases and private usage counts are kept."
-)
+def privacy_text(cache_days: int, retention_h: int) -> str:
+    return (
+        "<b>Privacy</b>\n"
+        "• To translate, the bot receives group messages (as an admin) and what you send it here. Message text "
+        "is processed in memory, never written to disk, and never logged.\n"
+        "• Text that needs translating is sent to the translation services (DeepL, Google Gemini). Stickers, GIFs, "
+        "photos, video frames and voice audio may be sent to Google Gemini to read text and speech. Their privacy "
+        "terms apply to what they receive.\n"
+        "• Media is downloaded temporarily, processed and deleted immediately. "
+        + (f"Text recognized in shared stickers/GIFs and its translations are cached by Telegram file id for reuse, "
+           f"for up to {cache_days} days.\n" if cache_days > 0 else "Recognized text is not kept for reuse.\n")
+        +
+        "• Stored: your user ID and first name, chosen and automatically detected languages (including your Telegram "
+        "app language), pause/mute settings, approval status, the groups you were seen writing in, and "
+        f"message/delivery IDs (no content) for up to {retention_h} h to handle edits and avoid duplicates.\n"
+        "• Translations are shown only to you via Telegram ephemeral messages. Telegram may not deliver them when "
+        "you're offline and may remove them later; this is not end-to-end encryption.\n"
+        "• Translations are kept in memory for reuse for up to 6 hours; /recent keeps yours for up to 15 minutes. "
+        "Nothing in memory survives a restart. Pages opened here remain in your Telegram chat.\n"
+        "• Purchases: Telegram processes Stars payments; the bot keeps the payment ID, amount and what it unlocked "
+        "(needed for refunds) and a count of your private-chat translations.\n"
+        "/forgetme deletes preferences, group-specific records and delivery history. Bot-owner approval, free passes, "
+        "purchases and private usage counts are kept."
+    )
 
 
 def settings_kb(user: User, default_lang: str) -> InlineKeyboardMarkup:
@@ -149,7 +163,8 @@ def settings_kb(user: User, default_lang: str) -> InlineKeyboardMarkup:
               "me:dm:off" if user.dm_fallback else "me:dm:on")],
         [_btn("📚 I also read: " + (", ".join(flag(c) for c in sorted(user.also_reads_set)) or "—"), "also:menu")],
         [_btn(("✅" if user.show_original else "⬜") + " Show the original above translations", "me:orig:off" if user.show_original else "me:orig:on")],
-        [_btn(f"✍️ Inline target: {lang_name(user.inline_lang or 'en')}", "ilang:menu")],
+        [_btn("✍️ Write-in language (/tr, inline): " + (lang_name(user.inline_lang) if user.inline_lang
+                                                            else "Automatic"), "ilang:menu")],
         [_btn("👥 My groups", "me:groups"), _btn("🔒 Privacy", "me:privacy")],
         [_btn("‹ Home", "home:open")],
     ])
@@ -200,7 +215,7 @@ def groups_kb(groups: list[tuple[Chat, bool]], page: int = 0) -> InlineKeyboardM
 
 CHAT_TOGGLES = [("enabled", "Translation"), ("text", "Text"), ("captions", "Captions"), ("images", "Images (OCR)"),
                 ("stickers", "Stickers"), ("animated", "Animated/video stickers"), ("gifs", "GIFs"),
-                ("videos", "Videos (speech + text, ≤1 min)"), ("voice", "Voice messages (≤1 min)"),
+                ("videos", "Videos (speech + text, ≤{limit})"), ("voice", "Voice messages (≤{limit})"),
                 ("show_sender", "Show sender name"),
                 ("context", "Conversation context"), ("show_original", "Quote original"),
                 ("translate_bots", "Translate other bots")]
@@ -212,9 +227,14 @@ def chats_kb(chats: list[Chat], page: int = 0) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=_list_page(rows, page, "own:chats") or [[_btn("↻ Refresh", "own:chats")]])
 
 
-def chat_settings_kb(chat: Chat) -> InlineKeyboardMarkup:
+def _duration(seconds: float) -> str:
+    return f"{int(seconds) // 60} min" if seconds >= 60 and int(seconds) % 60 == 0 else f"{int(seconds)} s"
+
+
+def chat_settings_kb(chat: Chat, max_media_seconds: float = 60) -> InlineKeyboardMarkup:
     rows = []
-    for key, label in CHAT_TOGGLES:
+    for key, template in CHAT_TOGGLES:
+        label = template.format(limit=_duration(max_media_seconds))
         on = chat.enabled if key == "enabled" else bool(chat.settings.get(key, DEFAULT_CHAT_SETTINGS.get(key)))
         rows.append([_btn(("✅ " if on else "⬜ ") + label, f"own:tog:{chat.chat_id}:{key}")])
     rows.append([_btn("🔍 Re-check setup", f"own:check:{chat.chat_id}"), _btn("‹ Back", "own:chats")])
@@ -222,6 +242,6 @@ def chat_settings_kb(chat: Chat) -> InlineKeyboardMarkup:
 
 
 def recipients_kb(users: list[User], page: int = 0) -> InlineKeyboardMarkup:
-    rows = [[_btn(f"❌ {html.escape(u.first_name or '')[:24]} ({u.user_id}) · {lang_name(u.effective_lang or 'en')}",
+    rows = [[_btn(f"❌ {(u.first_name or '')[:24]} ({u.user_id}) · {lang_name(u.effective_lang or 'en')}",
                   f"own:revoke:{u.user_id}")] for u in users]
     return InlineKeyboardMarkup(inline_keyboard=_list_page(rows, page, "own:recipients") or [[_btn("↻ Refresh", "own:recipients")]])

@@ -524,8 +524,11 @@ async def _tr_work(app: App, msg: Message, arg: str, settings: dict[str, Any], p
                         if all(why == "same" for _o, why in outs)
                         else "⚠️ Couldn't translate right now — try again in a moment.", plain=True)
             return
-        kb = InlineKeyboardMarkup(inline_keyboard=[
-            copies, [InlineKeyboardButton(text="✍️ Send", switch_inline_query_current_chat=truncate(text, 200))]])
+        rows = [copies]
+        if app.s.inline_access == "everyone" or await app.resolver.is_approved(uid):
+            # Send opens inline mode, which answers only readers with inline access.
+            rows.append([InlineKeyboardButton(text="✍️ Send", switch_inline_query_current_chat=truncate(text, 200))])
+        kb = InlineKeyboardMarkup(inline_keyboard=rows)
         await _show(app, msg, placeholder, "\n".join(lines), markup=kb, plain=True)
         return
     target_msg = msg.reply_to_message
@@ -773,7 +776,7 @@ def _private_router(app: App) -> Router:
 
     @r.message(Command("privacy"))
     async def privacy(msg: Message) -> None:
-        await msg.answer(ui.PRIVACY)  # available to everyone
+        await msg.answer(ui.privacy_text(app.s.cache_ttl_days, app.s.message_map_retention_h))  # available to everyone
 
     @r.message(Command("forgetme"))
     async def forget(msg: Message) -> None:
@@ -781,7 +784,9 @@ def _private_router(app: App) -> Router:
             return
         app.deliverer.recent.forget(msg.from_user.id)
         await app.storage.delete_user_data(msg.from_user.id)
-        await msg.answer("🗑 Your preferences and delivery records were deleted.")
+        await msg.answer("🗑 Deleted your preferences, delivery records and group-specific records (group-admin "
+                         "approvals, group mutes, groups you were seen in). Bot-owner approval, free passes, "
+                         "purchases and private usage counts are kept.")
 
     # owner commands
     @r.message(Command("approve", "revoke"))
@@ -1286,9 +1291,17 @@ def _callback_router(app: App) -> Router:
             await _answer_callback(cb)
             return
         if prefix in ("lang", "ilang"):
-            current = (user.effective_lang if prefix == "lang" else user.inline_lang) or (
-                app.s.default_target_lang if prefix == "lang" else "en")
+            # unset write-in language is "automatic" (group languages), never shown as a chosen English
+            current = (user.effective_lang or app.s.default_target_lang) if prefix == "lang" else user.inline_lang
             action, _, val = rest.partition(":")
+            if prefix == "ilang" and action == "auto":
+                await app.storage.upsert_user(uid, inline_lang=None)
+                app.reply_targets.clear()
+                with contextlib.suppress(TelegramAPIError):
+                    await msg.edit_text("✅ Write-in translations (/tr, inline) use your groups’ languages.",
+                                        reply_markup=help_center.controls(ui.help_back_kb(), origin))
+                await _answer_callback(cb, "Saved")
+                return
             if action == "set":
                 lang = resolve_language(val)
                 if lang is None:
@@ -1299,7 +1312,8 @@ def _callback_router(app: App) -> Router:
                     note = f"✅ You'll receive translations in <b>{html.escape(lang.label)}</b>."
                 else:
                     await app.storage.upsert_user(uid, inline_lang=lang.code)
-                    note = f"✅ Inline translations will go to <b>{html.escape(lang.label)}</b>."
+                    app.reply_targets.clear()  # /tr and inline targets are cached for 5 minutes
+                    note = f"✅ Write-in translations (/tr, inline) go to <b>{html.escape(lang.label)}</b> first."
                 with contextlib.suppress(TelegramAPIError):
                     await msg.edit_text(note + ("\nAutomatic group translations remain paused." if user.paused else ""),
                                         reply_markup=help_center.controls(ui.help_back_kb(), origin))
@@ -1349,7 +1363,7 @@ def _callback_router(app: App) -> Router:
                 return
             elif action == "privacy":
                 with contextlib.suppress(TelegramBadRequest):
-                    await msg.edit_text(ui.PRIVACY, reply_markup=ui.help_back_kb())
+                    await msg.edit_text(ui.privacy_text(app.s.cache_ttl_days, app.s.message_map_retention_h), reply_markup=ui.help_back_kb())
                 await _answer_callback(cb)
                 return
             elif action == "mygroups":
@@ -1451,7 +1465,8 @@ async def _owner_cb(app: App, cb: CallbackQuery, msg: Message, rest: str, origin
             chat = await app.storage.get_chat(chat_id) or chat
         with contextlib.suppress(TelegramAPIError):
             await msg.edit_text(heading,
-                                reply_markup=help_center.controls(ui.chat_settings_kb(chat), origin))
+                                reply_markup=help_center.controls(
+                                    ui.chat_settings_kb(chat, app.s.max_media_seconds), origin))
     elif action == "recipients":
         with contextlib.suppress(TelegramAPIError):
             await msg.edit_text("<b>Approved recipients</b> · Select a member to revoke approval.",

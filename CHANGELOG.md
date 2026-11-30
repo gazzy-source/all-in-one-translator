@@ -10,6 +10,15 @@
   instead of reporting a revocation that has no effect. Private group controls require a current approval in
   an enabled group the person still belongs to.
 
+* Help, settings and privacy text match behaviour: `/tr` offers Send only with inline access; private-only
+  readers no longer see the group-only "show original" toggle; the write-in language shows "Automatic" when
+  unset; Help mentions the group daily limit; privacy lists media sent to Gemini, stored names and detected
+  languages, cache lifetimes and what `/forgetme` removes; `/terms` reflects a disabled paywall; owner
+  notices and media-length labels follow configuration; recipient names are no longer HTML-escaped in buttons.
+
+* README corrected: no language labels on group translations, no private-chat footer, per-role hidden
+  commands, inline access default, current benchmark figures, temporary media files and the full command list.
+
 * A reader can recover translations and corrections held back by Telegram send limits in private `/recent`.
 
 * Mixed Persian/English chat and corroborated Finglish forms keep a Persian source hint. Fully recognized
