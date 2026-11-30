@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import html
 import logging
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,7 +14,7 @@ from pathlib import Path
 from aiogram import Bot
 from aiogram.client.default import DefaultBotProperties
 from aiogram.client.session.base import BaseSession
-from aiogram.exceptions import TelegramAPIError
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.types import ChatMemberAdministrator, ChatMemberOwner
 
 from translator_bot.billing import Plan
@@ -315,7 +316,14 @@ class App:
         return ok
 
     async def _is_member(self, chat_id: int, user_id: int) -> bool:
-        m = await self.bot.get_chat_member(chat_id, user_id)
+        try:
+            m = await self.bot.get_chat_member(chat_id, user_id)
+        except TelegramBadRequest as exc:
+            # Never joined / deleted account: a definite "no", cached like "left" (live: 5 failed lookups and
+            # warnings on every message in one group). Other errors still propagate and fail closed briefly.
+            if re.search(r"(member|user|participant) not found|PARTICIPANT_ID_INVALID", str(exc), re.I):
+                return False
+            raise
         if m.status in ("left", "kicked"):
             return False
         if m.status == "restricted":

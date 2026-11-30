@@ -1176,3 +1176,29 @@ async def test_two_reader_languages_cost_one_gemini_request(h: Harness) -> None:
     assert h.gemini.multi_calls == 1 and {j.target for j, _ in h.gemini.jobs} == {"en", "hi"}
     assert len(h.gemini.jobs) == 2  # no per-language request after the batch
     assert h.tg.public_group_output() == []
+
+
+async def test_member_not_found_is_a_cached_non_member(h: Harness, monkeypatch: pytest.MonkeyPatch,
+                                                      caplog: pytest.LogCaptureFixture) -> None:
+    """Live 2026-11-30: users never in a group made getChatMember fail on every message (5 calls + 5 warnings)."""
+    from aiogram.exceptions import TelegramBadRequest
+    from aiogram.methods import GetChatMember
+
+    calls = []
+
+    async def missing(chat_id: int, user_id: int) -> Any:
+        calls.append(user_id)
+        raise TelegramBadRequest(GetChatMember(chat_id=chat_id, user_id=user_id),
+                                 "Bad Request: member not found")
+
+    monkeypatch.setattr(h.app.bot, "get_chat_member", missing)
+    assert not await h.app.membership.is_member(GROUP_ID, 999_001)
+    assert not await h.app.membership.is_member(GROUP_ID, 999_001)  # remembered like any non-member
+    assert calls == [999_001] and "membership check failed" not in caplog.text
+
+    async def outage(chat_id: int, user_id: int) -> Any:
+        raise TelegramBadRequest(GetChatMember(chat_id=chat_id, user_id=user_id), "Bad Request: chat not found")
+
+    monkeypatch.setattr(h.app.bot, "get_chat_member", outage)
+    assert not await h.app.membership.is_member(GROUP_ID, 999_002)  # other errors still fail closed and warn
+    assert "membership check failed" in caplog.text
