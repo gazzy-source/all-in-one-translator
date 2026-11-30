@@ -6,7 +6,6 @@ import asyncio
 import contextlib
 import hashlib
 import html
-import json
 import logging
 import re
 import time
@@ -42,7 +41,7 @@ from aiogram.types import (
     TelegramObject,
 )
 
-from translator_bot import billing, help_center, ui
+from translator_bot import billing, help_center, status_report, ui
 from translator_bot.app import App
 from translator_bot.delivery import message_link
 from translator_bot.detect import Verdict
@@ -50,6 +49,7 @@ from translator_bot.eligibility import Eligible, Skip, classify
 from translator_bot.languages import LANGUAGES, lang_name, resolve_language, suggest_languages
 from translator_bot.pipeline import PrivateResult, _media_file, html_escape_truncate, topic_of
 from translator_bot.providers.base import TranslationJob
+from translator_bot.resilience import seconds_until_pacific_midnight
 from translator_bot.storage import User
 from translator_bot.textutil import ContentKind, html_to_plain, normalize_for_key, profile_text, truncate, utf16_prefix
 
@@ -1197,40 +1197,20 @@ async def _send_groups(app: App, msg: Message, user_id: int, edit: bool = False,
 
 
 def _status_text(app: App) -> str:
-    snap = app.metrics.snapshot()
-    c = snap["counters"]
-    assert isinstance(c, dict)
-    keys = ("updates.message", "cache_hit", "cache_miss", "delivered.ephemeral", "delivered.dm_fallback",
-            "fallback", "validation_fail", "skip.already_target", "media.vision", "media.no_text",
-            "private.translated", "private.nothing", "queue.text.shed", "queue.media.shed")
-    lines = ["<b>Status</b>", f"uptime {snap['uptime_s']}s · public output blocked: {app.guard.blocked}"]
-    lines += [f"{k}: {c.get(k, 0)}" for k in keys]
-    media = {k: v for k, v in c.items() if k.startswith(("media.too_long", "media.no_text.", "media.rejected",
-                                                          "media.vision_error", "media.error"))}
-    if media:
-        lines.append("<b>Media skipped</b>")
-        lines += [f"{html.escape(k)}: {v}" for k, v in sorted(media.items())]
-    fails = {k: v for k, v in c.items() if k.startswith(("delivery_fail", "provider_error"))}
-    if fails:
-        lines.append("<b>Failures</b>")
-        lines += [f"{html.escape(k)}: {v}" for k, v in sorted(fails.items())]
-    lat = snap["latency_ms"]
-    assert isinstance(lat, dict)
-    for k in ("queue_wait_ms.text", "queue_wait_ms.media", "latency.gemini", "latency.deepl", "delivery_ms", "pipeline_text_ms"):
-        if lat.get(k):
-            lines.append(f"{k}: {lat[k]}")
-    for k in sorted(k for k in lat if k.startswith(("pipeline_media_ms.", "private_ms."))):
-        lines.append(f"{html.escape(k)}: {lat[k]}")
-    if app.gemini:
-        lines.append(f"gemini quota: {json.dumps(app.gemini.quota_snapshot())} · hedged: {app.gemini.hedged}")
-    if app.deepl and app.deepl.char_limit:
-        lines.append(f"deepl chars: {app.deepl.char_count}/{app.deepl.char_limit}")
-    if app.pipeline:
-        lines.append(f"queues: text {app.pipeline.text_lane.size} · media {app.pipeline.media_lane.size}")
-    sold = {k: v for k, v in c.items() if k.startswith("payments.")}
-    if sold:
-        lines.append("stars sales since start: " + ", ".join(f"{k[9:]} × {v}" for k, v in sorted(sold.items())))
-    return "\n".join(lines)
+    g = app.gemini
+    return status_report.render_status(status_report.StatusInputs(
+        snapshot=app.metrics.snapshot(),
+        guard_blocked=app.guard.blocked,
+        gemini_quota=g.quota_snapshot() if g else None,
+        gemini_text_models=tuple(m for m in (g.fast_model, g.fallback_model, g.reserve_model) if m) if g else (),
+        gemini_reset_s=seconds_until_pacific_midnight() if g else None,
+        gemini_hedged=g.hedged if g else 0,
+        deepl_chars=((app.deepl.char_count or 0) + app.deepl.local_chars, app.deepl.char_limit)
+        if app.deepl and app.deepl.char_limit else None,
+        queues=(app.pipeline.text_lane.size, app.pipeline.media_lane.size) if app.pipeline else None,
+        pressure=status_report.host_pressure() or None,
+        digest_minutes=app.s.failure_digest_minutes,
+    ))
 
 
 # --- callbacks (private chat keyboards only) --------------------------------------------------------

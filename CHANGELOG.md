@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+* `/status` is a readable report: sections for messages, translation services, delivery, speed, media and
+  server load, with Gemini's quota reset countdown, DeepL's monthly use and a "Needs attention" list.
+
+* Owner notices say what happened and what to do: delivery-failure digests use plain reasons, group the
+  busiest group first and point readers to /recent; load notices give the measured CPU/memory pressure and
+  whether anything was dropped (at most hourly when nothing was).
+
+* "member not found" from Telegram is a cached non-member instead of a failed lookup on every message.
+
 * Short Persian chat constructions preserve who spoke, singular/plural possessions and price-related courtesy.
   Fixed readings apply only when the subject is a person: replies to "when does it arrive?" and chats about an
   order or with a gender cue (including colloquial kinship words) go to contextual translation.

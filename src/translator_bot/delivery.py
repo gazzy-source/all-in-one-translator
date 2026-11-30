@@ -31,6 +31,7 @@ from translator_bot.metrics import Metrics
 from translator_bot.recent import Recent
 from translator_bot.recipients import Recipient
 from translator_bot.resilience import KeyedLimiter
+from translator_bot.status_report import digest_text
 from translator_bot.storage import Storage
 from translator_bot.textutil import html_to_plain, sanitize_html, truncate, utf16_prefix
 
@@ -271,14 +272,12 @@ class FailureDigest:
         if title:
             self.titles[chat_id] = title
 
-    def drain(self) -> str | None:
+    def drain(self, minutes: int = 30) -> str | None:
         if not self.counts:
             return None
-        lines = ["⚠️ <b>Private delivery failures</b> (last period)"]
-        for (chat_id, reason), n in sorted(self.counts.items()):
-            lines.append(f"• {html.escape(self.titles.get(chat_id, str(chat_id)))}: {html.escape(reason)} × {n}")
+        text = digest_text(self.counts, self.titles, minutes)
         self.counts.clear()
-        return "\n".join(lines)
+        return text
 
 
 _inflight: set[asyncio.Task[None]] = set()

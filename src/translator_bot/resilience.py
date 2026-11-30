@@ -32,6 +32,17 @@ def pacific_today(now: datetime | None = None) -> str:
     return (now + offset).strftime("%Y-%m-%d")
 
 
+def seconds_until_pacific_midnight(now: datetime | None = None) -> int:
+    """Time until Gemini's free-tier daily quota resets (the next change of `pacific_today`)."""
+    now = now or datetime.now(UTC)
+    today = pacific_today(now)
+    lo, hi = now, now + timedelta(hours=25)
+    while (hi - lo) > timedelta(seconds=30):  # the day boundary, without a tz database
+        mid = lo + (hi - lo) / 2
+        lo, hi = (mid, hi) if pacific_today(mid) == today else (lo, mid)
+    return int((hi - now).total_seconds())
+
+
 class SlidingWindowLimiter:
     """Allows `limit` events per `window` seconds. Non-blocking `try_acquire` plus awaitable `acquire`."""
 

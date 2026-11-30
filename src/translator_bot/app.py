@@ -17,6 +17,7 @@ from aiogram.client.session.base import BaseSession
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.types import ChatMemberAdministrator, ChatMemberOwner
 
+from translator_bot import status_report
 from translator_bot.billing import Plan
 from translator_bot.config import Settings
 from translator_bot.context import ContextStore
@@ -42,16 +43,7 @@ MEMBER_STATUSES = {"creator", "administrator", "member", "restricted"}
 
 def _host_busy(pressure: Path = Path("/proc/pressure")) -> bool:
     """Linux PSI reports time tasks spent waiting for CPU or stalled on memory over the last minute."""
-    for resource, kind, threshold in (("cpu", "some", 50.0), ("memory", "full", 10.0)):
-        try:
-            for line in (pressure / resource).read_text(encoding="ascii").splitlines():
-                if line.startswith(kind + " "):
-                    fields = dict(field.split("=", 1) for field in line.split()[1:])
-                    if float(fields["avg60"]) >= threshold:
-                        return True
-        except (OSError, KeyError, ValueError):
-            continue
-    return False
+    return status_report.is_busy(status_report.host_pressure(pressure))
 
 
 @dataclass(slots=True)
@@ -254,12 +246,16 @@ class App:
             pressure = _host_busy()
             self.busy = pressure or shed > previous_shed
             previous_shed = shed
-            if (pressure or shed > reported_shed) and now >= next_notice:
-                reason = "The VPS is under sustained load." if pressure else "Translation queues reached capacity."
-                await self.notify_owners(f"⏳ {reason} Requests that could not be queued since the last notice: "
-                                         f"{shed - reported_shed}. Check /status.")
+            dropped = shed - reported_shed
+            if (pressure or dropped) and now >= next_notice:
+                # Load alone (nothing dropped) is reported at most hourly; dropped requests every 15 minutes.
+                await self.notify_owners(status_report.load_notice(status_report.host_pressure(), dropped)
+                                         if pressure else
+                                         f"⏳ <b>Translation queues are full</b>\n{dropped:,} translation request"
+                                         f"{'s' if dropped != 1 else ''} could not be queued and were skipped. "
+                                         "/status")
                 reported_shed = shed
-                next_notice = now + 900
+                next_notice = now + (900 if dropped else 3600)
             for notice in self.quota_watch.pending(self.gemini, self.deepl):
                 await self.notify_owners(notice)
             strikes = 0 if h["ok"] else strikes + 1
@@ -282,7 +278,7 @@ class App:
                 log.exception("maintenance failed")
 
     async def _flush_digest(self) -> None:
-        text = self.deliverer.digest.drain()
+        text = self.deliverer.digest.drain(self.s.failure_digest_minutes)
         if not text:
             return
         for oid in self.s.owner_ids:
