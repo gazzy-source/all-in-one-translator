@@ -175,3 +175,60 @@ async def test_finglish_route_requires_explicit_persian_source() -> None:
     assert [r.provider for r in o.route(job, det(lang="fa", romanized=True), "group")] == ["deepl", "gemini"]
     assert [r.provider for r in o.route(TranslationJob(job.text, "en"), det(lang="fa", romanized=True),
                                       "group")] == ["gemini"]
+
+
+async def test_persian_chat_readings_preserve_roles_plurality_and_context() -> None:
+    o = orch()
+    for source, expected in [
+        ("کلیدا پیششه، پیش من نیست.", "They have the keys. I don’t."),
+        ("کتاب پیششه.", "They have the book."),
+        ("فایل‌ها پیششه", "They have the files."),
+        ("من بهش گفتم، اون به من نگفت.", "I told them, but they didn’t tell me."),
+        ("گفت دیر می‌رسد.", "They said they’d be late."),
+    ]:
+        res = await o.translate(TranslationJob(source, "en", source_hint="fa"), det(lang="fa"))
+        assert res and res.translation == expected
+    for parent, expected in [("ممنون، چقدر باید بدم؟", "Oh, it’s nothing."), ("ممنون که فرستادی", None)]:
+        job = TranslationJob("قابل نداره.", "en", "fa", reply_to=ContextLine("B", parent))
+        res = await o.translate(job, det(lang="fa"))
+        assert (res.translation if res else None) == expected
+    for job in [
+        TranslationJob("گفت دیر می‌رسه.", "en", "fa", reply_to=ContextLine("B", "مادرم زنگ زد.")),
+        TranslationJob("گفت دیر می‌رسه؟", "en", "fa"),
+        TranslationJob("گفت دیر می‌رسه.", "en", "fa", context=(ContextLine("C", "خواهرم فردا میاد"),)),
+        TranslationJob("من نگفتم دیر می‌رسه.", "en", "fa"),
+        TranslationJob("کلیدا پیششه.", "en", "fa", glossary=(("کلید", "keycard"),)),
+        TranslationJob("قابل نداره.", "en", "fa", reply_to=ContextLine("B", "نگفتم چقدر باید بدم.")),
+    ]:
+        assert await o.translate(job, det(lang="fa")) is None
+
+
+async def test_persian_chat_readings_defer_when_the_subject_may_not_be_a_person() -> None:
+    o = orch()
+    order = (ContextLine("C", "سفارشم هنوز نرسیده"),)
+    for job in [
+        # "said it will arrive late": an order, bus or parcel must not become "they'd be late"
+        TranslationJob("گفت دیر می‌رسه.", "en", "fa", context=order),
+        # a subject-less arrival question does not establish a person antecedent
+        TranslationJob("گفت دیر می‌رسه.", "en", "fa", reply_to=ContextLine("B", "کی می‌رسه؟")),
+        TranslationJob("کلیدا پیششه.", "en", "fa", reply_to=ContextLine("B", "چه وقت می‌رسه؟")),
+        TranslationJob("من بهش گفتم، اون به من نگفت.", "en", "fa", reply_to=ContextLine("B", "کی میرسه؟")),
+        # colloquial and English gender cues defer to contextual translation
+        TranslationJob("کلیدا پیششه.", "en", "fa", context=(ContextLine("C", "مامانم کجاست؟"),)),
+        TranslationJob("کلیدا پیششه.", "en", "fa", context=(ContextLine("C", "خاله‌ام امروز میاد"),)),
+        TranslationJob("کلیدا پیششه.", "en", "fa", context=(ContextLine("C", "Ask my wife"),)),
+        TranslationJob("کلیدا پیششه.", "en", "fa", context=(ContextLine("C", "آقاهه رفت"),)),
+        TranslationJob("من بهش گفتم، اون به من نگفت.", "en", "fa", context=(ContextLine("C", "I called him"),)),
+    ]:
+        assert await o.translate(job, det(lang="fa")) is None, job
+    colleague = ContextLine("B", "از همکارت خبر داری؟")
+    for job, expected in [
+        (TranslationJob("گفت دیر می‌رسه.", "en", "fa", reply_to=colleague), "They said they’d be late."),
+        (TranslationJob("گفت دیر میرسه", "en", "fa"), "They said they’d be late."),
+        (TranslationJob("گفت دیر می رسه", "en", "fa"), "They said they’d be late."),
+        (TranslationJob("کلیدا پیششه.", "en", "fa", context=order), "They have the keys."),
+        (TranslationJob("من بهش گفتم ولی اون به من نگفت.", "en", "fa"), "I told them, but they didn’t tell me."),
+        (TranslationJob("قابل نداره", "en", "fa", reply_to=ContextLine("B", "چقدر شد؟")), "Oh, it’s nothing."),
+    ]:
+        res = await o.translate(job, det(lang="fa"))
+        assert res and res.translation == expected, job

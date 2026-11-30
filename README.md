@@ -209,7 +209,7 @@ private translation access is restricted. This does not grant global approval or
 | Who | Command | Purpose |
 |---|---|---|
 | Everyone (`PRIVATE_ACCESS=everyone`) | *any message* | Translated into your language, as a reply |
-| | `/recent` | Browse your recent group translations in private, five per page, for up to 15 minutes |
+| | `/recent` | Browse your recent group translations, including rate-limited sends and edits, in private for up to 15 minutes |
 | | `/start` · `/help` | Home and topic-based help |
 | | `/language` · `/settings` | Change translation language · preferences |
 | | `/privacy` · `/forgetme` | What's processed and stored · delete your data |

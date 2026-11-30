@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+* Short Persian chat constructions preserve who spoke, singular/plural possessions and price-related courtesy.
+  Fixed readings apply only when the subject is a person: replies to "when does it arrive?" and chats about an
+  order or with a gender cue (including colloquial kinship words) go to contextual translation.
+
+* A reader can recover translations and corrections held back by Telegram send limits in private `/recent`.
+
 * Mixed Persian/English chat and corroborated Finglish forms keep a Persian source hint. Fully recognized
   Finglish phrases can supply a native-script reading for translation and quoted replies.
 

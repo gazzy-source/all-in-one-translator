@@ -1092,3 +1092,36 @@ async def test_queue_pressure_notifies_owner_once_and_appears_in_private_help(h:
     finally:
         watchdog.cancel()
         await asyncio.gather(watchdog, return_exceptions=True)
+
+
+async def test_throttled_reader_can_open_catch_up_from_help(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests.test_billing import feed, press
+    from translator_bot.delivery import DeliveryError
+
+    send = h.app.transport.send_ephemeral
+
+    async def throttle(chat_id: int, user_id: int, text_html: str, *, reply_to: int | None,
+                       thread_id: int | None) -> int:
+        if user_id == HINDI:
+            raise DeliveryError("global send limit")
+        return await send(chat_id, user_id, text_html, reply_to=reply_to, thread_id=thread_id)
+
+    monkeypatch.setattr(h.app.transport, "send_ephemeral", throttle)
+    await h.send(group_message("Que locura jajaja 😂", sender=SPANISH_SPEAKER))
+    await h.idle()
+    assert not h.tg.ephemeral_to(HINDI) and h.tg.ephemeral_to(OWNER)
+    await feed(h, **press(HINDI, "help:issues/delay"))
+
+    def last_edit() -> dict[str, Any]:
+        return next(c.params for c in reversed(h.tg.calls) if c.method == "EditMessageText")
+
+    assert "recent:menu:0~issues/delay" in str(last_edit()["reply_markup"])
+    await feed(h, **press(HINDI, "recent:menu:0~issues/delay"))
+    page = f"recent:p:{GROUP_ID}:0:0~issues/delay"
+    assert page in str(last_edit()["reply_markup"])
+    await feed(h, **press(HINDI, page))
+    assert "↗" in last_edit()["text"] and "help:issues/delay" in str(last_edit()["reply_markup"])
+    h.tg.members[GROUP_ID].discard(HINDI)
+    await feed(h, **press(HINDI, page))
+    assert "unavailable" in last_edit()["text"]
+    assert not h.tg.public_group_output()

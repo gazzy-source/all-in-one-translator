@@ -1063,10 +1063,11 @@ async def _send_invoice(app: App, uid: int, product: str) -> str | None:
     return None
 
 
-async def _readable(app: App, chat_id: int, uid: int, topic: int | None) -> bool:
+async def _readable(app: App, chat_id: int, uid: int, topic: int | None, *, require_seen: bool = False) -> bool:
     chat = await app.storage.get_chat(chat_id)
     if not (chat and chat.active and chat.enabled and chat.bot_is_admin
-            and await app.storage.topic_enabled(chat_id, topic) and await app.resolver.is_approved_in(chat_id, uid)):
+            and await app.storage.topic_enabled(chat_id, topic)
+            and await app.resolver.is_approved_in(chat_id, uid, require_seen=require_seen)):
         return False
     try:
         return await app._is_member(chat_id, uid)
@@ -1074,7 +1075,7 @@ async def _readable(app: App, chat_id: int, uid: int, topic: int | None) -> bool
         return False
 
 
-async def _recent_page(app: App, msg: Message, uid: int, request: str, *, edit: bool) -> None:
+async def _recent_page(app: App, msg: Message, uid: int, request: str, *, edit: bool, path: str = "") -> None:
     user = await app.storage.get_user(uid)
     entries = app.deliverer.recent.rows(uid, (user.effective_lang if user else None) or app.s.default_target_lang)
     rows: list[list[InlineKeyboardButton]] = []
@@ -1082,13 +1083,13 @@ async def _recent_page(app: App, msg: Message, uid: int, request: str, *, edit: 
     def button(label: str, action: str) -> InlineKeyboardButton:
         return InlineKeyboardButton(text=label, callback_data="recent:" + action)
 
-    text = "<b>Recent translations</b>\nDelivered in the past 15 minutes."
+    text = "<b>Recent translations</b>\nFrom the past 15 minutes, including translations held back by send limits."
     parts = request.split(":")
     if len(parts) == 2 and parts[0] == "menu" and _INT_RE.fullmatch(parts[1]):
         scopes = list(dict.fromkeys((e.chat, e.topic) for e in entries))
         offset = max(0, min(int(parts[1]), len(scopes) - 1))
         for chat, topic in scopes[offset:offset + 6]:
-            if await _readable(app, chat, uid, topic or None):
+            if await _readable(app, chat, uid, topic or None, require_seen=True):
                 title = next(e.title for e in entries if (e.chat, e.topic) == (chat, topic))
                 rows.append([button(title[:40] + (f" · Topic {topic}" if topic else ""), f"p:{chat}:{topic}:0")])
         if not rows:
@@ -1103,7 +1104,7 @@ async def _recent_page(app: App, msg: Message, uid: int, request: str, *, edit: 
     elif len(parts) == 4 and parts[0] == "p" and all(_INT_RE.fullmatch(n) for n in parts[1:]):
         chat, topic, anchor = map(int, parts[1:])
         group = sorted((e for e in entries if (e.chat, e.topic) == (chat, topic)), key=lambda e: -e.mid)
-        if group and await _readable(app, chat, uid, topic or None):
+        if group and await _readable(app, chat, uid, topic or None, require_seen=True):
             page = [e for e in group if not anchor or e.mid <= anchor][:5]
             text = f"<b>{html.escape(group[0].title[:64])}</b>"
             for e in reversed(page):
@@ -1128,7 +1129,7 @@ async def _recent_page(app: App, msg: Message, uid: int, request: str, *, edit: 
     rows.append([InlineKeyboardButton(text="‹ Home", callback_data="home:open")])
     method = msg.edit_text if edit else msg.answer
     try:
-        await method(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+        await method(text, reply_markup=help_center.controls(InlineKeyboardMarkup(inline_keyboard=rows), path),
                      link_preview_options=LinkPreviewOptions(is_disabled=True))
     except TelegramBadRequest as exc:
         if "message is not modified" not in str(exc).lower():
@@ -1259,7 +1260,7 @@ def _callback_router(app: App) -> Router:
         user = await app.storage.get_user(uid) or await app.storage.upsert_user(uid)
         if prefix == "recent":
             await _answer_callback(cb)
-            await _recent_page(app, msg, uid, rest, edit=True)
+            await _recent_page(app, msg, uid, rest, edit=True, path=origin if origin in {"delay", "issues/delay"} else "")
             return
         if prefix == "home":
             home_text, kb = ui.home(user, app.s.default_target_lang, approved=controls_ok, private_ok=private_ok)

@@ -195,7 +195,9 @@ def render(path: str, r: Reader, s: Settings, plan: billing.Plan) -> tuple[str, 
     elif page == "delay":
         body = ("Fast conversations can fill the translation queue. Telegram or the translation service may "
                 "also ask the bot to wait. Give it a moment, then reply /tr to the original. "
-                "Use /recent here to browse recent group deliveries.")
+                "Open /recent here to read translations held back by a send limit.")
+        if r.group:
+            action("Recent translations", "recent:menu:0")
     elif page == "dm":
         body = (access if not r.private else "Send a short sentence in another language. If that works, check the "
                 "original for readable text or clear speech. If the bot is busy, wait briefly before retrying.")

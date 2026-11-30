@@ -48,3 +48,40 @@ async def test_telegram_backoff_applies_to_other_private_deliveries() -> None:
         await transport.send_private(11, "test")
     assert bot.send_message.await_count == 1
     bot.edit_ephemeral_message_text.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("reason", "recoverable"), [("global send limit", True), ("retry_after", True),
+                                                     ("not_member", False), ("forbidden", False)])
+async def test_rate_limited_translation_is_available_only_to_its_reader(reason: str, recoverable: bool) -> None:
+    from translator_bot.delivery import Deliverer, Delivery
+    from translator_bot.metrics import Metrics
+    from translator_bot.recipients import Recipient
+
+    transport = AsyncMock()
+    transport.send_ephemeral.side_effect = DeliveryError(reason)
+    storage = AsyncMock()
+    deliverer = Deliverer(transport, storage, Metrics())
+    message = Delivery(-1, "Group", None, [4], "A", "fa", "en", "They have the keys.")
+    await deliverer.deliver(message, [Recipient(12, "en", False, False, False)])
+    assert bool(deliverer.recent.rows(12, "en")) == recoverable
+    assert not deliverer.recent.rows(13, "en")
+    assert storage.record_delivery.await_args.kwargs["status"] == "failed"
+    transport.send_private.assert_not_awaited()
+
+
+async def test_rate_limited_edit_replaces_private_recovery_copy() -> None:
+    from translator_bot.delivery import Deliverer, Delivery
+    from translator_bot.metrics import Metrics
+    from translator_bot.recipients import Recipient
+
+    transport = AsyncMock()
+    transport.edit_ephemeral.side_effect = DeliveryError("chat send limit")
+    storage = AsyncMock()
+    storage.deliveries_for.return_value = [{"recipient_id": 12, "channel": "ephemeral", "status": "sent", "ephemeral_id": 7}]
+    deliverer = Deliverer(transport, storage, Metrics())
+    deliverer.recent.put(12, -1, None, 4, "en", "Group", "old", "old")
+    await deliverer.update(Delivery(-1, "Group", None, [4], "A", "fa", "en", "Corrected text", edited=True),
+                           [Recipient(12, "en", False, False, False)])
+    entries = deliverer.recent.rows(12, "en")
+    assert len(entries) == 1 and "Corrected text" in entries[0].html
+    transport.send_ephemeral.assert_not_awaited()

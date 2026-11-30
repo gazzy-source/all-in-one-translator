@@ -377,6 +377,11 @@ class Deliverer:
                         d.chat_title or "Group", format_delivery(replace(d, original_plain=None, show_sender=True)),
                         d.original_plain if d.kind == "text" and len(d.message_ids) == 1 else None)
 
+    def _remember_if_limited(self, d: Delivery, r: Recipient, err: DeliveryError) -> None:
+        if err.reason in {"global send limit", "chat send limit", "reader send limit", "telegram cooldown", "retry_after"}:
+            self._remember_delivery(d, r)
+            self.metrics.inc("recent.rate_limited")
+
     async def _deliver_one(self, d: Delivery, r: Recipient, show_original: bool) -> None:
         async with self._lock(d, r):
             await self._deliver_one_locked(d, r, show_original)
@@ -399,6 +404,7 @@ class Deliverer:
             for mid in d.message_ids:
                 await self.storage.record_delivery(d.chat_id, mid, r.user_id, channel="ephemeral", status="failed",
                                                    lang=d.target_lang, error=err.reason[:80])
+            self._remember_if_limited(d, r, err)
             await self._fallback(view, r, err)
             return
         self._remember_delivery(d, r)
@@ -503,6 +509,7 @@ class Deliverer:
                 if err.retry_after is not None and err.retry_after <= 10 and attempt < 2:
                     await asyncio.sleep(err.retry_after)
                     continue
+                self._remember_if_limited(d, r, err)
                 self.metrics.inc(f"delivery_edit.fail.{err.reason.split(':')[0]}")
                 if err.permanent and err.reason not in ("not_member", "forbidden", "parse_error"):
                     # the ephemeral is gone (expired / not found): deliver a fresh one marked edited

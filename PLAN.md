@@ -300,6 +300,45 @@ possible. A trial of provider style instructions did not resolve these, so the t
 Reproduce with `python -m benchmarks.bench_translation --corpus persian_conversation.json --pause 1.5`
 and the deployed detector wordlist. All benchmark utterances were authored for testing.
 
+### Persian accuracy and private catch-up — 2026-11-30
+
+The prior 24-case conversation audit found four recurring semantic errors even with provider style
+instructions: gender inferred in reported speech and indirect objects, singular keys, and a reply to a
+price question rendered as “You're welcome.” Short, fully matched Persian chat constructions now have
+explicit English readings. Formatting, glossaries, questions and other unsupported constructions
+continue through contextual translation. The courtesy reading requires a matching price question as
+the direct parent. Personal readings defer to the provider when the direct parent is not a question
+about a named person (a bare “when does it arrive?” may be about a parcel) or the conversation contains
+a gender cue, including colloquial kinship and definite forms (مامان, خاله, آقاهه) and English pronouns.
+“گفت دیر می‌رسه” is read as “They said they’d be late” only as a reply to such a question or with no
+surrounding chat, since an earlier “my order hasn’t arrived” makes the subject a thing.
+
+The production-style small-wordlist benchmark produced all 22 requested translations and skipped
+both already-Persian cases. Four were resolved locally and 18 by DeepL. The four local readings were
+checked for meaning, including “They have the keys. I don’t.” and “Oh, it’s nothing.” These cases
+guided development and do not measure open-ended accuracy. Regression controls also cover unseen
+singular and plural nouns, explicit family context, negation, questions and glossary precedence.
+
+Rate-limited ephemeral sends and edits now populate the existing bounded 15-minute recipient-specific
+recent store. The Telegram delivery status remains accurate. No extra push, quota, queue or database
+is introduced. Access is checked again when opening the private history. Simulated failures verify that
+a reader can recover their own translation, an edited message replaces the old copy, and membership
+or permission failures do not seed history.
+
+Follow-up review (same day): the reported-speech reading wrongly gave “They said they’d be late” after
+“سفارشم هنوز نرسیده” (an order, not a person); it now requires a direct reply to a question about a named
+person or no surrounding chat. A bare “کی می‌رسه؟” no longer counts as a person question, and the gender-cue
+list covers colloquial kinship/definite forms and English pronouns. The live benchmark was not rerun; an
+offline replay of `persian_conversation.json` still resolves the same four cases locally with the
+reference meanings. The no-context reading of “گفت دیر می‌رسه” assumes a person and remains a
+deliberate, unmeasured choice.
+
+Live rerun after the follow-up (`DETECTOR_WORDLIST=small`, `--pause 1.5`,
+`translation-persian_conversation-auto-20261130-124520.json`): 22/22 requested translations delivered, both
+already-Persian cases skipped, 0 errors, 0 silent misses, 0 entity violations, source language 100%, chrF 65.7,
+p50 320 ms. Four readings were local and 18 came from DeepL. Every output was identical to the 11:25 run and kept
+the reference meaning on reading. Gemini served none: the free-tier quota was exhausted (429
+RESOURCE_EXHAUSTED, confirmed by `scripts/provider_smoke.py`), so this run does not measure Gemini quality.
 ## Known gaps / next steps
 
 * Videos and voice messages longer than `MAX_MEDIA_SECONDS` (default 1 min) are skipped.

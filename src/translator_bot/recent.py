@@ -1,4 +1,4 @@
-"""Short-lived, recipient-scoped history of successful deliveries. Process memory only."""
+"""Short-lived, recipient-scoped history of delivered and rate-limited translations. Process memory only."""
 from __future__ import annotations
 
 import hashlib

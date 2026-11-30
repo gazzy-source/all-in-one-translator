@@ -17,6 +17,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, replace
 from typing import Literal
 
+from translator_bot import persian
 from translator_bot.detect import Detection, Verdict
 from translator_bot.languages import LANGUAGES
 from translator_bot.metrics import Metrics
@@ -223,6 +224,11 @@ class Orchestrator:
 
     async def _translate_uncached(self, job: TranslationJob, det: Detection | None, purpose: Purpose,
                                   deadline_s: float) -> TranslationResult | None:
+        if det and det.lang == "fa" and det.verdict is Verdict.OTHER:
+            reading = persian.english_chat(job)
+            if reading is not None:
+                self.metrics.inc("translated.persian_chat")
+                return TranslationResult(True, reading, "fa", 1.0, "local", "persian-chat")
         routes = self.route(job, det, purpose)
         if not routes:
             self.metrics.inc("no_route")
