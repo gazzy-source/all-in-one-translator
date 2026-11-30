@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* Mixed Persian/English chat and corroborated Finglish forms keep a Persian source hint. Fully recognized
+  Finglish phrases can supply a native-script reading for translation and quoted replies.
+
 * Persian chat translation recognizes common Finglish verb forms and idioms. Supported providers receive
   an explicit Persian source hint for confident Latin-script Persian. Number checks accept native thousands
   and decimal separators and equivalent Persian-digit clock times.

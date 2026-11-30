@@ -196,3 +196,11 @@ def test_long_emoji_reply_preserves_quote_and_notice() -> None:
     assert "<blockquote>Question &amp; answer</blockquote>" in html
     assert html.endswith("<i>Private</i>")
     assert len(html_to_plain(html).encode("utf-16-le")) // 2 <= 4096
+
+
+def test_persian_reader_sees_known_finglish_reply_in_native_script() -> None:
+    from translator_bot.delivery import Delivery, format_delivery
+
+    d = Delivery(-123, "Group", None, [2], "A", "en", "fa", "موفق باشی!",
+                 parent_excerpt="nemitunam biam, farda emtehan daram")
+    assert format_delivery(d) == "<blockquote>نمی‌تونم بیام, فردا امتحان دارم</blockquote>\nموفق باشی!"

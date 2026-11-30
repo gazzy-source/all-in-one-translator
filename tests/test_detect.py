@@ -92,3 +92,25 @@ def test_finglish_needs_distinct_evidence(detector: LanguageDetector) -> None:
 
 def test_persian_idiom_uses_informal_route(detector: LanguageDetector) -> None:
     assert detector.detect("دمت گرم داداش، خیلی حال داد 😂", "en").informal
+
+
+@pytest.mark.parametrize("text", [
+    "من فردا online نیستم، please ping Sara instead.",
+    "dastet dard nakone ke montazer mundi",
+    "man nagofteam alan bia",
+    "nemitunam biam, farda emtehan daram",
+])
+def test_source_for_persian_chat_replies(detector: LanguageDetector, text: str) -> None:
+    d = detector.detect(text, "en")
+    assert d.lang == "fa" and d.verdict is Verdict.OTHER
+    assert d.romanized == text.isascii()
+    assert d.mixed == (not text.isascii())
+
+
+def test_finglish_readings_leave_names_handles_and_unknown_words_alone() -> None:
+    from translator_bot import persian
+
+    assert persian.reading("man nagofteam alan bia") == "من نگفتم الان بیا"
+    assert persian.reading("dastet dard nakone 🙏🏽") == "دستت درد نکنه 🙏🏽"
+    for text in ("man nagofteam Alan bia", "@alan man nagofteam bia", "man nagofteam unknown bia", "man alan bia"):
+        assert persian.reading(text) is None

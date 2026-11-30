@@ -77,13 +77,16 @@ async def main() -> None:
                                              fallback_model=s.gemini_fallback_model,
                                              fast_thinking=s.gemini_fast_thinking,
                                              quality_thinking=s.gemini_quality_thinking,
-                                             rpm=s.gemini_rpm, rpd=s.gemini_rpd, store=s.gemini_store)
+                                             rpm=s.gemini_rpm, rpd=s.gemini_rpd, store=s.gemini_store,
+                                             hedge_s=s.gemini_hedge_s, base_url=s.gemini_base_url)
     if s.deepl_api_key:
-        d = DeepLProvider(s.deepl_api_key.get_secret_value())
+        d = DeepLProvider(s.deepl_api_key.get_secret_value(), rpm=s.deepl_rpm,
+                          monthly_char_budget=s.deepl_monthly_char_budget)
         await d.load_languages()
+        await d.refresh_usage()
         providers["deepl"] = d
-    det = LanguageDetector()
-    orch = Orchestrator(providers, Metrics())
+    det = LanguageDetector(wordlist=s.detector_wordlist)
+    orch = Orchestrator(providers, Metrics(), provider_timeout=s.provider_timeout_s)
     cases = json.loads((HERE / args.corpus).read_text("utf-8"))
     if args.limit:
         cases = cases[: args.limit]
@@ -92,7 +95,8 @@ async def main() -> None:
         ctx = tuple(ContextLine("B" if i % 2 == 0 else "C", t) for i, t in enumerate(c.get("context", [])))
         d = det.detect(c["text"], c["target"])
         job = TranslationJob(c["text"], c["target"], source_hint=d.lang if d.verdict is Verdict.OTHER else None,
-                             context=ctx, style=c.get("style", "chat"), romanized=d.romanized, mixed=d.mixed,
+                             context=ctx, reply_to=ContextLine("B", c["reply_to"]) if c.get("reply_to") else None,
+                             style=c.get("style", "chat"), romanized=d.romanized, mixed=d.mixed,
                              unsure=d.verdict is Verdict.UNSURE)
         t0 = time.perf_counter()
         res = None

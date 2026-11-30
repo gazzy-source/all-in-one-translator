@@ -278,6 +278,28 @@ and identified the source on 9/9 versus 8/9 at baseline. Mean chrF against the s
 from 61.9 to 73.3, with median provider-path latency 322 to 332 ms. This small corpus measures the
 specific regressions. Natural phrasings vary, and these figures do not establish a general accuracy rate.
 
+### Persian group conversation audit — 2026-11-29
+
+An independent 24-case synthetic corpus covers tagged replies, current/prior speakers, possession and
+negation, gender ambiguity, courtesy and sarcasm, numbers, clock times, mixed script, and both translation
+directions. The baseline delivered 18 of 22 eligible cases. Three Finglish lines and a Persian/English
+switch produced no result. An explicit Persian source alone also mistranslated a thank-you for waiting
+as a mountaineering reference. A Persian spelling supplied as additional context corrected the meaning.
+The detector now requires corroborating words, and the spelling helper requires full lexical coverage.
+It preserves the actual source, unknown words, mentions and names. Quoted fully recognized Finglish can
+be shown in Persian script to a Persian reader.
+
+The final live run delivered 22/22 and skipped both already-Persian messages. A three-turn simulated
+Telegram group using the real DeepL service delivered an English question, a Finglish reply about an exam,
+and an English follow-up privately to their intended readers with the parent quotation. No public output.
+Group setup was separately checked in production using only aggregate records. Delivery counts do not
+establish whether wording was correct. The production provider quota also prevented a Gemini quality
+comparison. English gender and colloquial plural errors and the pricing nuance of “قابل نداره” remain
+possible. A trial of provider style instructions did not resolve these, so the trial was not deployed.
+
+Reproduce with `python -m benchmarks.bench_translation --corpus persian_conversation.json --pause 1.5`
+and the deployed detector wordlist. All benchmark utterances were authored for testing.
+
 ## Known gaps / next steps
 
 * Videos and voice messages longer than `MAX_MEDIA_SECONDS` (default 1 min) are skipped.

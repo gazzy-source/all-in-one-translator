@@ -1,0 +1,252 @@
+[
+  {
+    "id": "ticket",
+    "text": "نه، مال فرداست.",
+    "ref": "No, it’s for tomorrow.",
+    "src": "fa",
+    "target": "en",
+    "tags": [
+      "reply"
+    ],
+    "reply_to": "بلیط برای امشبه؟",
+    "context": [
+      "پس بریم شام؟"
+    ]
+  },
+  {
+    "id": "send",
+    "text": "هنوز نفرستادمش؛ فردا می‌فرستم.",
+    "ref": "I haven’t sent it yet. I’ll send it tomorrow.",
+    "src": "fa",
+    "target": "en",
+    "tags": [
+      "negation"
+    ],
+    "reply_to": "فایل رو فرستادی؟"
+  },
+  {
+    "id": "sender",
+    "text": "من بهش گفتم، اون به من نگفت.",
+    "ref": "I told them. They didn’t tell me.",
+    "src": "fa",
+    "target": "en",
+    "tags": [
+      "roles"
+    ]
+  },
+  {
+    "id": "keys",
+    "text": "کلیدا پیششه، پیش من نیست.",
+    "ref": "They have the keys. I don’t.",
+    "src": "fa",
+    "target": "en",
+    "tags": [
+      "roles"
+    ]
+  },
+  {
+    "id": "gender",
+    "text": "گفت دیر می‌رسه.",
+    "ref": "They said they would arrive late.",
+    "src": "fa",
+    "target": "en",
+    "tags": [
+      "pronouns"
+    ],
+    "reply_to": "از همکارت خبر داری؟"
+  },
+  {
+    "id": "polite",
+    "text": "اگه زحمتی نیست دوباره بفرستین.",
+    "ref": "Could you please send it again?",
+    "src": "fa",
+    "target": "en",
+    "tags": [
+      "politeness"
+    ]
+  },
+  {
+    "id": "taarof",
+    "text": "قابل نداره.",
+    "ref": "Oh, it’s nothing.",
+    "src": "fa",
+    "target": "en",
+    "tags": [
+      "courtesy"
+    ],
+    "reply_to": "ممنون، چقدر باید بدم؟"
+  },
+  {
+    "id": "sarcasm",
+    "text": "آره حتماً، فقط دو ساعت دیر کردی 🙃",
+    "ref": "Oh sure, you were only two hours late 🙃",
+    "src": "fa",
+    "target": "en",
+    "tags": [
+      "sarcasm"
+    ],
+    "reply_to": "ببخشید یه کم دیر شد."
+  },
+  {
+    "id": "colloquial",
+    "text": "بی‌خیالش، ارزش بحث نداره.",
+    "ref": "Let it go. It’s not worth arguing over.",
+    "src": "fa",
+    "target": "en",
+    "tags": [
+      "colloquial"
+    ]
+  },
+  {
+    "id": "contrast",
+    "text": "بد نبود، ولی اون‌قدرها هم خوب نبود.",
+    "ref": "It wasn’t bad, but it wasn’t that good either.",
+    "src": "fa",
+    "target": "en",
+    "tags": [
+      "negation"
+    ]
+  },
+  {
+    "id": "money",
+    "text": "نفری ۲۵٬۰۰۰ تومنه، نه ریال.",
+    "ref": "It’s 25,000 tomans per person, not rials.",
+    "src": "fa",
+    "target": "en",
+    "tags": [
+      "currency"
+    ]
+  },
+  {
+    "id": "deadline",
+    "text": "تا ساعت ۱۸:۳۰ وقت داریم، نه ۸:۳۰.",
+    "ref": "We have until 18:30, not 8:30.",
+    "src": "fa",
+    "target": "en",
+    "tags": [
+      "time"
+    ]
+  },
+  {
+    "id": "ping",
+    "text": "@nima فایل PDF رو توی گروه پین کن لطفاً 🙏",
+    "ref": "@nima please pin the PDF in the group 🙏",
+    "src": "fa",
+    "target": "en",
+    "tags": [
+      "entities"
+    ]
+  },
+  {
+    "id": "typos",
+    "text": "مرسیییی خیلی چسبید 😭❤️",
+    "ref": "Thank you sooo much, I really enjoyed it 😭❤️",
+    "src": "fa",
+    "target": "en",
+    "tags": [
+      "expressive"
+    ]
+  },
+  {
+    "id": "finglish",
+    "text": "nemitunam biam, farda emtehan daram",
+    "ref": "I can’t come. I have an exam tomorrow.",
+    "src": "fa",
+    "target": "en",
+    "tags": [
+      "finglish"
+    ]
+  },
+  {
+    "id": "finglish2",
+    "text": "dastet dard nakone ke montazer mundi",
+    "ref": "Thanks for waiting.",
+    "src": "fa",
+    "target": "en",
+    "tags": [
+      "finglish"
+    ]
+  },
+  {
+    "id": "finglish3",
+    "text": "man nagofteam alan bia",
+    "ref": "I didn’t say to come now.",
+    "src": "fa",
+    "target": "en",
+    "tags": [
+      "finglish"
+    ]
+  },
+  {
+    "id": "switch",
+    "text": "من فردا online نیستم، please ping Sara instead.",
+    "ref": "I won’t be online tomorrow. Please ping Sara instead.",
+    "src": "fa",
+    "target": "en",
+    "tags": [
+      "mixed"
+    ]
+  },
+  {
+    "id": "shared-script",
+    "text": "موعدنا بعد صلاة المغرب.",
+    "ref": "قرار ما بعد از نماز مغرب است.",
+    "src": "ar",
+    "target": "fa",
+    "tags": [
+      "arabic"
+    ]
+  },
+  {
+    "id": "same",
+    "text": "بچه‌ها امشب کیا میان؟",
+    "ref": "",
+    "src": "fa",
+    "target": "fa",
+    "tags": [
+      "same"
+    ],
+    "expect_skip": true
+  },
+  {
+    "id": "same-zwnj",
+    "text": "نمی‌تونم زودتر بیام.",
+    "ref": "",
+    "src": "fa",
+    "target": "fa",
+    "tags": [
+      "same"
+    ],
+    "expect_skip": true
+  },
+  {
+    "id": "target-casual",
+    "text": "Can you save me a seat? I’m on my way.",
+    "ref": "میشه برام جا بگیری؟ تو راهم.",
+    "src": "en",
+    "target": "fa",
+    "tags": [
+      "casual"
+    ]
+  },
+  {
+    "id": "target-neg",
+    "text": "She didn’t say you broke it. She asked who did.",
+    "ref": "نگفت تو خرابش کردی. پرسید کی خرابش کرده.",
+    "src": "en",
+    "target": "fa",
+    "tags": [
+      "negation"
+    ]
+  },
+  {
+    "id": "target-formal",
+    "text": "Would you please confirm that you received the document?",
+    "ref": "لطفاً تأیید می‌فرمایید که سند را دریافت کرده‌اید؟",
+    "src": "en",
+    "target": "fa",
+    "tags": [
+      "politeness"
+    ]
+  }
+]

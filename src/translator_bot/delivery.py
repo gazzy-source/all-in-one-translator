@@ -26,6 +26,7 @@ from aiogram.exceptions import (
 )
 from aiogram.types import EphemeralMessageParameters, LinkPreviewOptions, ReplyParameters
 
+from translator_bot import persian
 from translator_bot.metrics import Metrics
 from translator_bot.recent import Recent
 from translator_bot.recipients import Recipient
@@ -216,7 +217,10 @@ def format_delivery(d: Delivery, *, notice: str | None = None) -> str:
     head = who + ("✏️ " if d.edited else "")
     parts = []
     if d.parent_excerpt:
-        parts.append("<blockquote>" + html.escape(truncate(d.parent_excerpt, 240)) + "</blockquote>")
+        quote = d.parent_excerpt
+        if d.target_lang == "fa":
+            quote = persian.reading(quote) or quote
+        parts.append("<blockquote>" + html.escape(truncate(quote, 240)) + "</blockquote>")
     if d.original_plain:
         parts.append(f"<blockquote>{html.escape(truncate(d.original_plain, 300))}</blockquote>")
     parts.append(head + sanitize_html(d.translation_html))
