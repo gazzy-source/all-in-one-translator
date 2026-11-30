@@ -81,6 +81,45 @@ TRANSLATION_SCHEMA: dict[str, object] = {
 }
 
 
+TRANSLATE_MULTI_NOTE = """
+
+SEVERAL TARGET LANGUAGES: the document lists "target_languages" instead of one target. Treat each target \
+language as a separate translation job with every rule above: decide needs_translation for EACH target on its \
+own (false only for a target the message is already entirely written in), and write each translation directly \
+from the message, never from another translation. Output exactly one entry per requested language, using the \
+language code given in parentheses."""
+
+TRANSLATE_MULTI_SYSTEM = TRANSLATE_SYSTEM + TRANSLATE_MULTI_NOTE
+
+TRANSLATION_MULTI_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "properties": {
+        "source_language": {"type": "string", "description": "ISO 639-1 code, or 'und' if unknown"},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "translations": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"language": {"type": "string"}, "needs_translation": {"type": "boolean"},
+                               "translation": {"type": "string"}},
+                "required": ["language", "needs_translation", "translation"],
+                "propertyOrdering": ["language", "needs_translation", "translation"],
+            },
+        },
+    },
+    "required": ["source_language", "confidence", "translations"],
+    "propertyOrdering": ["source_language", "confidence", "translations"],
+}
+
+
+def translation_multi_payload(job: TranslationJob, targets: list[str]) -> str:
+    doc = json.loads(translation_user_payload(job))
+    del doc["target_language"]
+    message = doc.pop("message")
+    doc = {"target_languages": [f"{lang_name(t)} ({t})" for t in targets], **doc, "message": message}
+    return json.dumps(doc, ensure_ascii=False)
+
+
 def translation_user_payload(job: TranslationJob) -> str:
     doc: dict[str, object] = {
         "target_language": f"{lang_name(job.target)} ({job.target})",

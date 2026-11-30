@@ -1,0 +1,107 @@
+[
+  {
+    "id": "fa-price",
+    "text": "The total is 12,500 tomans. Please keep the receipt.",
+    "target": "fa",
+    "src": "en",
+    "ref": "جمعش ۱۲٬۵۰۰ تومنه. لطفاً رسید رو نگه دار.",
+    "tags": [
+      "numbers"
+    ]
+  },
+  {
+    "id": "fa-price-back",
+    "text": "هزینه‌اش ۱۲٬۵۰۰ تومنه، نه ۱۵٬۲۰۰.",
+    "target": "en",
+    "src": "fa",
+    "ref": "It costs 12,500 tomans, not 15,200.",
+    "tags": [
+      "numbers",
+      "negation"
+    ]
+  },
+  {
+    "id": "fa-slang",
+    "text": "دمت گرم داداش، خیلی حال داد 😂",
+    "target": "en",
+    "src": "fa",
+    "ref": "Thanks bro, that was so much fun 😂",
+    "tags": [
+      "slang"
+    ]
+  },
+  {
+    "id": "fa-idiom",
+    "text": "دستت درد نکنه که صبر کردی",
+    "target": "en",
+    "src": "fa",
+    "ref": "Thanks for waiting.",
+    "tags": [
+      "idiom"
+    ]
+  },
+  {
+    "id": "fa-roman",
+    "text": "bebakhshid dir kardam, tu trafik budam",
+    "target": "en",
+    "src": "fa",
+    "ref": "Sorry I'm late, I was stuck in traffic.",
+    "tags": [
+      "romanized"
+    ]
+  },
+  {
+    "id": "fa-reply",
+    "text": "گفت نمی‌رسه، خودم میام.",
+    "target": "en",
+    "src": "fa",
+    "ref": "They said they couldn't make it. I'll come myself.",
+    "tags": [
+      "context"
+    ],
+    "context": [
+      "نیما میاد یا تو؟"
+    ]
+  },
+  {
+    "id": "fa-mixed",
+    "text": "جلسه رو برای Friday afternoon بذار لطفاً",
+    "target": "en",
+    "src": "fa",
+    "ref": "Please schedule the meeting for Friday afternoon.",
+    "tags": [
+      "mixed"
+    ]
+  },
+  {
+    "id": "fa-casual",
+    "text": "Could you give me a heads-up before you leave?",
+    "target": "fa",
+    "src": "en",
+    "ref": "میشه قبل اینکه بری بهم خبر بدی؟",
+    "tags": [
+      "chat"
+    ]
+  },
+  {
+    "id": "fa-neg",
+    "text": "I haven't sent the file yet. Please wait.",
+    "target": "fa",
+    "src": "en",
+    "ref": "هنوز فایل رو نفرستادم. لطفاً صبر کن.",
+    "tags": [
+      "negation"
+    ]
+  },
+  {
+    "id": "fa-skip",
+    "text": "امروز حال و حوصله ندارم.",
+    "target": "fa",
+    "src": "fa",
+    "ref": "",
+    "tags": [
+      "skip"
+    ],
+    "expect_skip": true
+  }
+]

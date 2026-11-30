@@ -9,7 +9,7 @@ import asyncio
 import itertools
 import time
 from collections.abc import AsyncGenerator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import pytest
@@ -72,6 +72,8 @@ class FakeTelegram:
         if name == "GetMe":
             return {"id": BOT_ID, "is_bot": True, "first_name": "Babel", "username": "babel_test_bot",
                     "can_join_groups": True, "can_read_all_group_messages": False, "supports_inline_queries": True}
+        if name == "GetChatAdministrators":
+            return []
         if name == "GetChatMember":
             chat_id, uid = params["chat_id"], params["user_id"]
             user = {"id": uid, "is_bot": uid == BOT_ID, "first_name": f"u{uid}"}
@@ -111,6 +113,8 @@ class FakeTelegram:
                     "file_path": f"files/{fid}"}
         if name in ("EditMessageText", "EditMessageReplyMarkup"):
             return True
+        if name == "EditEphemeralMessageText" and params["receiver_user_id"] in self.fail_ephemeral_for:
+            raise TelegramBadRequest(method=method, message="Bad Request: ephemeral message can't be edited")
         if name == "SendInvoice":
             return {"message_id": next(_ids), "date": int(time.time()),
                     "chat": {"id": params["chat_id"], "type": "private"},
@@ -230,6 +234,7 @@ class FakeProvider:
         self.supported = supported
         self.latency = latency
         self.confidence = 0.9
+        self.multi_calls = 0
 
     def supports(self, source: str | None, target: str) -> bool:
         return self.supported is None or (target in self.supported and (source is None or source in self.supported))
@@ -244,6 +249,19 @@ class FakeProvider:
         out = self.overrides.get(plain) or DICTIONARY.get((plain, job.target)) or f"[{job.target}] {plain}"
         return TranslationResult(True, out, job.source_hint or "es", self.confidence, self.name,
                                  "quality" if quality else "fast")
+
+    async def translate_many(self, job: TranslationJob, targets: list[str], *, quality: bool,
+                             timeout: float) -> dict[str, TranslationResult]:
+        """Gemini's multi-target request: one call, recorded per target in `jobs` like single calls."""
+        if self.name != "gemini":
+            raise AttributeError("translate_many")
+        self.multi_calls += 1
+        if self.fail:
+            raise ProviderError(self.fail.pop(0), self.name, "scripted failure")
+        out = {}
+        for t in targets:
+            out[t] = await self.translate(replace(job, target=t), quality=quality, timeout=timeout)
+        return out
 
     async def health_check(self) -> bool:
         return True

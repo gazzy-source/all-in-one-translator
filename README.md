@@ -10,7 +10,7 @@ Nobody else sees anything.**
 [![CI](https://github.com/gazzy-source/all-in-one-translator/actions/workflows/ci.yml/badge.svg)](https://github.com/gazzy-source/all-in-one-translator/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.12%2B-3B5BDB)
 ![aiogram](https://img.shields.io/badge/aiogram-3.33%20%C2%B7%20Bot%20API%2010.4-2BC4B5)
-![Tests](https://img.shields.io/badge/tests-380%2B%20passing-2BC4B5)
+![Tests](https://img.shields.io/badge/tests-560%2B%20passing-2BC4B5)
 ![mypy](https://img.shields.io/badge/mypy-strict-3B5BDB)
 ![License](https://img.shields.io/badge/license-MIT-F5A524)
 
@@ -35,8 +35,7 @@ What Maria (unapproved member) sees        What you (approved, English) see     
 ──────────────────────────────────        ──────────────────────────────────        ─────────────────────────────────
 Maria: ¿Alguien sabe si mañana             Maria: ¿Alguien sabe si mañana            Maria: ¿Alguien sabe si mañana
        estará abierto? 😂                         estará abierto? 😂                        estará abierto? 😂
-                                             ↳ 🌐 Spanish → English                     ↳ 🌐 Spanish → Hindi
-                                               Does anyone know if it'll be              क्या किसी को पता है कि कल
+                                             ↳ Does anyone know if it'll be            ↳ क्या किसी को पता है कि कल
                                                open tomorrow? 😂                         यह खुला रहेगा? 😂
 ```
 
@@ -46,11 +45,12 @@ Maria: ¿Alguien sabe si mañana             Maria: ¿Alguien sabe si mañana   
 - **Zero public output**: no translations, replies, reactions, "typing…", pins, edits or command menus in the group.
 - Enforced in code by **`PublicOutputGuard`**, a request middleware that rejects any Bot API call that would be
   visible in a group *before it is sent*. Tests prove it.
-- Hidden owner commands (`/approve`, `/revoke`, `/check`, `/glossary`) are registered only for owners and are
+- Group commands are hidden and registered per role (bot owner, group admin, approved member), so they are
   invisible to everyone else.
 
 ### Private, per-person translation
-- **Owner-approved recipients** (default: owners only). Approve with a hidden reply-command in the group, or by ID.
+- **Approved recipients:** bot owners, people approved by a bot owner, and people approved by this group's
+  admins. Only the group owner can use hidden `/approveall` for members seen in their group. Membership is checked.
 - **Approve and done:** each reader's language is picked automatically (the language they write in the group,
   else their Telegram app language); anyone can choose one of 79 languages with `/language`. Nobody has to
   message the bot first.
@@ -59,6 +59,12 @@ Maria: ¿Alguien sabe si mañana             Maria: ¿Alguien sabe si mañana   
 - Translated **once per language** and delivered separately to each person; one person's settings, pause or
   failure never affects another.
 - Your own messages are never translated back to you; messages already in your language are skipped.
+- **Personal reading preferences:** `/settings` → **I also read** skips confidently identified messages in
+  additional languages; mixed or uncertain messages remain eligible. **Show the original** adds a short quote
+  above your group translations.
+- Consecutive text from the same sender can extend your previous private translation when each message follows
+  within 20 seconds of the last.
+  Replies, interruptions, changed language/display preferences, and long output start a fresh bubble.
 - Optional, consent-only **private-chat backup** if in-group delivery fails. Never a public fallback.
 
 ### Understands real chat
@@ -77,7 +83,7 @@ Maria: ¿Alguien sabe si mañana             Maria: ¿Alguien sabe si mañana   
 
 ### 1:1 translator in a private chat
 - Send or forward **any text, sticker, GIF, photo, video or voice note** to the bot → it replies with the translation
-  in your language (`English → Hindi` footer). Open to everyone by default (`PRIVATE_ACCESS`), with per-user rate
+  in your language. Open to everyone by default (`PRIVATE_ACCESS`), with per-user rate
   limits and a daily cap for users who aren't approved (`PRIVATE_PER_MIN`, `PRIVATE_DAILY_LIMIT`).
 - Typing a language name ("Hindi", "español") offers to switch your language instead of translating it.
 
@@ -93,7 +99,7 @@ Maria: ¿Alguien sabe si mañana             Maria: ¿Alguien sabe si mañana   
 - **`/tr your text`** → your message in the group's language with **Copy** / **Send** buttons. `/tr` is a hidden
   command: nobody else sees it or the answer.
 - Type `@your_bot text` in any chat → tap one of the translations (into the languages your groups read) to send
-  it. Debounced per keystroke, cached.
+  it. Debounced per keystroke, cached. Approved users by default (`INLINE_ACCESS`).
 
 ### Built to run for free
 - **Google Gemini (free tier)** for slang, context, Hinglish and vision/speech; **DeepL API Free** (1M chars/month)
@@ -105,9 +111,9 @@ All numbers from real runs in `benchmarks/` (raw outputs in `benchmarks/results/
 
 | Benchmark | What it measures | Result |
 |---|---|---|
-| **Language gate** (offline, 107 cases) | Unwanted translations / missed translations | **0% / 0%** · 98% source-language accuracy · ~25 ms/msg |
-| **Translation** (live, 47 cases, 14 languages) | Errors, silent misses, entity/number preservation | **0 errors · 0% silent misses · 0% entity violations · 100% source-language accuracy** · chrF 77.4 · p50 0.78 s |
-| **Language matrix** (live, 12 messages × 6 targets) | Output is in the recipient's language & native script | LANGUAGE_MATRIX_RESULT |
+| **Language gate** (offline, 107 cases) | Unwanted translations / missed translations | **0% / 0%** · 98% source-language accuracy |
+| **Translation** (live, 47 cases, 15 source languages) | Errors, silent misses, entity/number preservation | **0 errors · 0% silent misses · 0% entity violations · 100% source-language accuracy** · chrF 76.8 · p50 1.15 s |
+| **Language matrix** (live, 12 messages × 6 targets) | Output is in the recipient's language & native script | 100% right language · 0 garbled outputs (PLAN.md L13) |
 | **Media** (live, 23 items) | Text/speech recall, false positives, right language | **100% recall · 0% false positives · 0 AI calls on textless media · 100% right language** |
 | **Live Telegram acceptance** (3 real accounts) | English reader, Hindi reader, unapproved member | ✅ each approved user got their own translation; unapproved member and group saw nothing |
 
@@ -178,38 +184,58 @@ published image on GHCR, health checks with self-healing restarts, online backup
 ### BotFather
 1. `/newbot` → token. 2. `/setinline` → enable inline mode. 3. Privacy mode can stay on (admin bots receive all messages).
 
-### Group setup (owner)
+### Group setup
 1. Add the bot and promote it to **admin with every right switched off** (admin status is what allows private
    in-group messages; no rights are needed or used).
-2. You get a **setup report** by private message. Groups added by non-owners start disabled.
-3. Approve people: reply `/approve` to their message in the group (only you see it), or `/approve <id>` in private.
-4. Each person opens the bot, sends `/start`, taps their language. Done.
+2. Whoever adds/promotes the bot gets setup steps privately when the group is enabled. New groups are enabled
+   by default (`ENABLE_NEW_GROUPS=owner_added` enables only groups a bot owner added; `none` starts every new
+   group disabled until a bot owner enables it in `/chats`).
+3. Group admins can reply `/approve` to members. Only the Telegram group owner can use `/approveall` for people seen in that group.
+   A bot owner's approval applies across groups; a group admin's approval applies only there.
+4. Readers receive translations in their automatically detected language or Telegram app language.
+   They can choose another language with `/language` in private; `/start` is optional.
+
+### Personal controls and help
+
+Open `/help` privately for Getting Started, Private Translation, Group Translation, Write & Reply,
+Language & Settings, Troubleshooting, and More Help. Each guide opens in place and remembers its parent.
+Private help is available before approval. Personal controls, eligible groups, owner tools and Stars offers
+reflect current access. Group translations never consume a private allowance. Pausing affects automatic
+translations for your account. A one-off group `/tr` still works.
+Group-approved readers (including seen members under `/approveall`) can manage these controls even when
+private translation access is restricted. This does not grant global approval or private translation privileges.
 
 ## 💬 Commands
 
 | Who | Command | Purpose |
 |---|---|---|
 | Everyone (`PRIVATE_ACCESS=everyone`) | *any message* | Translated into your language, as a reply |
-| | `/start` · `/help` | Welcome and short help (role-aware), language picker |
+| | `/recent` | Browse your recent group translations, including rate-limited sends and edits, in private for up to 15 minutes |
+| | `/start` · `/help` | Home and topic-based help |
 | | `/language` · `/settings` | Change translation language · preferences |
 | | `/privacy` · `/forgetme` | What's processed and stored · delete your data |
+| | `/buy` | Private-chat plan (Telegram Stars) |
 | Approved recipients | `/groups` | Groups where you receive translations (mute per group) |
 | | `/pause` · `/resume` | Stop/restart your group translations |
-| Everyone | `/buy` · `/paysupport` | Private-chat plan (Telegram Stars) · payment help |
+| Everyone | `/paysupport` · `/terms` | Payment help · terms |
 | Owners (private) | `/approve <id>` · `/revoke <id>` · `/recipients` | Manage recipients |
 | | `/approvefree <id>` · `/revokefree <id>` | Free private chat for life (separate from `/approve`) |
 | | `/refund <payment id>` | Refund a Stars payment and remove what it unlocked |
-| | `/chats` | Per-group toggles: text, captions, images, stickers, animated, GIFs, videos, voice, context, sender name |
+| | `/chats` | Per-group toggles: translation on/off, text, captions, images, stickers, animated, GIFs, videos, voice, context, sender name, quote original, translate other bots |
 | | `/status` | Health, delivery counters, provider quota, latency |
-| Owners (hidden, in group) | `/approve` · `/revoke` · `/approvefree` · `/revokefree` (as replies) · `/check` · `/glossary term = rendering` | Invisible to members |
+| Owners (hidden, in group) | `/approve` · `/revoke` · `/approvefree` · `/revokefree` (as replies) · `/revokeall` · `/check` · `/glossary term = rendering` | Invisible to members |
+| Group admins (hidden, in their group) | `/approve` · `/revoke` · `/revokeall` · `/glossary` | Manage this group's readers and glossary |
+| Group owner only (hidden) | `/approveall` | Enable translations for members seen in this group |
+| Approved members (hidden, in group) | `/tr` (as a reply, or `/tr text`) · `/mute` · `/unmute` | Translation only you see · mute this group |
 
-Group translations always need approval; users who aren't approved see their ID to send to the owner (with
-`PRIVATE_ACCESS=approved` the whole private chat is limited to approved users).
+Group translations need bot-owner approval, group-admin approval, or that group's `/approveall` (with
+`PRIVATE_ACCESS=approved` private translation requires global approval; informational Help remains available).
 
 ## 🔒 Privacy & security
 
 - Group members never see bot output; translations are receiver-only Telegram ephemeral messages.
-- No message text on disk or in logs; photos, videos and voice are processed in memory and discarded.
+- No message text on disk or in logs; photos are processed in memory, and videos, GIFs and voice in a
+  short-lived temporary directory for ffmpeg; both are discarded after processing.
 - Prompt-injection safe: messages are passed as data and never followed; output is sanitized HTML.
 - Media sandboxing: size/duration caps, decompression- and gzip-bomb guards, ffmpeg without shell, worker processes
   recycled on hang.
@@ -217,7 +243,7 @@ Group translations always need approval; users who aren't approved see their ID 
 
 ## 🧪 Testing
 
-- **380+ automated tests** including end-to-end runs through the real aiogram dispatcher against a recording fake
+- **560+ automated tests** including end-to-end runs through the real aiogram dispatcher against a recording fake
   Telegram (asserting zero public group output), provider adapters against recorded API shapes, and media tests with
   real ffmpeg/rlottie/OCR on generated fixtures.
 - **Live benchmarks**: `benchmarks/bench_translation.py`, `bench_language_matrix.py`, `bench_media.py`,
@@ -226,7 +252,7 @@ Group translations always need approval; users who aren't approved see their ID 
 
 ```bash
 pip install -e ".[media,dev]"
-pytest && ruff check src tests && mypy && bandit -c pyproject.toml -r src
+pytest && ruff check src tests && mypy && bandit -q -c pyproject.toml -r src
 ```
 
 ## ⚠️ Honest limitations

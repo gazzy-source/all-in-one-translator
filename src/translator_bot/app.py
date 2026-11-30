@@ -6,7 +6,9 @@ import asyncio
 import contextlib
 import html
 import logging
+import time
 from dataclasses import dataclass
+from pathlib import Path
 
 from aiogram import Bot
 from aiogram.client.default import DefaultBotProperties
@@ -27,6 +29,7 @@ from translator_bot.pipeline import Pipeline
 from translator_bot.providers.base import TranslationProvider, VisionProvider
 from translator_bot.providers.deepl import DeepLProvider
 from translator_bot.providers.gemini import GeminiProvider
+from translator_bot.quota_watch import QuotaWatch
 from translator_bot.recipients import MembershipCache, RecipientResolver
 from translator_bot.resilience import KeyedLimiter
 from translator_bot.storage import Storage
@@ -34,6 +37,20 @@ from translator_bot.storage import Storage
 log = logging.getLogger(__name__)
 
 MEMBER_STATUSES = {"creator", "administrator", "member", "restricted"}
+
+
+def _host_busy(pressure: Path = Path("/proc/pressure")) -> bool:
+    """Linux PSI reports time tasks spent waiting for CPU or stalled on memory over the last minute."""
+    for resource, kind, threshold in (("cpu", "some", 50.0), ("memory", "full", 10.0)):
+        try:
+            for line in (pressure / resource).read_text(encoding="ascii").splitlines():
+                if line.startswith(kind + " "):
+                    fields = dict(field.split("=", 1) for field in line.split()[1:])
+                    if float(fields["avg60"]) >= threshold:
+                        return True
+        except (OSError, KeyError, ValueError):
+            continue
+    return False
 
 
 @dataclass(slots=True)
@@ -69,6 +86,7 @@ class App:
         """`session` / `providers` are injection points for tests; production uses the defaults."""
         self.s = settings
         self.metrics = Metrics()
+        self.busy = False
         self.guard = PublicOutputGuard()
         self.bot = Bot(settings.bot_token.get_secret_value(), session=session,
                        default=DefaultBotProperties(parse_mode="HTML"))
@@ -80,13 +98,15 @@ class App:
         self.providers: dict[str, TranslationProvider] = {}
         self.gemini: GeminiProvider | None = None
         self.deepl: DeepLProvider | None = None
+        self.quota_watch = QuotaWatch()
         self.context = ContextStore(settings.context_messages, settings.context_ttl_s)
         self.membership = MembershipCache(self._is_member)
         self.resolver = RecipientResolver(self.storage, self.membership, settings.owner_ids,
                                           default_lang=settings.default_target_lang,
                                           onboarding_required=settings.onboarding_required)
         self.transport = TelegramTransport(self.bot, global_per_s=settings.global_sends_per_s,
-                                           chat_per_min=settings.ephemeral_per_chat_per_min)
+                                           chat_per_min=settings.ephemeral_per_chat_per_min,
+                                           reader_per_min=settings.ephemeral_per_reader_per_min)
         self.deliverer = Deliverer(self.transport, self.storage, self.metrics, member_check=self._is_member)
         self.orchestrator: Orchestrator | None = None
         self.fatal = asyncio.Event()  # set by the watchdog: __main__ stops and exits non-zero
@@ -100,7 +120,9 @@ class App:
                          lifetime_price=settings.stars_lifetime_price)
         self.private_daily: dict[int, tuple[str, int]] = {}
         self.private_pending: dict[int, int] = {}
-        self.plan_locks: dict[int, asyncio.Lock] = {}  # per-user: usage check/reserve vs count/release
+        self.plan_locks: dict[int, asyncio.Lock] = {}
+        self._admin_cache: dict[tuple[int, int], tuple[float, bool]] = {}
+        self.tr_limiter = KeyedLimiter(60, 60.0)  # /tr for approved members: generous, never in the way  # per-user: usage check/reserve vs count/release
         self.reply_targets: dict[tuple[int, int | None], tuple[float, list[str]]] = {}  # /tr + inline targets  # user id -> private translations in flight (plan reservation)  # user id -> (UTC day, count); unapproved users only
         self.bot_username = ""
         self.bot_id = settings.bot_id
@@ -115,7 +137,8 @@ class App:
             self.gemini = GeminiProvider(
                 self.s.gemini_api_key.get_secret_value(), fast_model=self.s.gemini_fast_model,
                 quality_model=self.s.gemini_quality_model, vision_model=self.s.gemini_vision_model,
-                fallback_model=self.s.gemini_fallback_model, fast_thinking=self.s.gemini_fast_thinking,
+                fallback_model=self.s.gemini_fallback_model, reserve_model=self.s.gemini_reserve_model,
+                fast_thinking=self.s.gemini_fast_thinking,
                 quality_thinking=self.s.gemini_quality_thinking, rpm=self.s.gemini_rpm, rpd=self.s.gemini_rpd, store=self.s.gemini_store,
                 hedge_s=self.s.gemini_hedge_s, base_url=self.s.gemini_base_url)
             self.providers["gemini"] = self.gemini
@@ -166,7 +189,7 @@ class App:
             log.error("Gemini model listing failed", extra={"error": str(exc)[:160]})
             return
         for m in {self.s.gemini_fast_model, self.s.gemini_quality_model, self.s.gemini_vision_model,
-                  self.s.gemini_fallback_model}:
+                  self.s.gemini_fallback_model, self.s.gemini_reserve_model}:
             if not m:
                 continue
             if m not in available:
@@ -216,12 +239,28 @@ class App:
         answering), request a clean shutdown with a non-zero exit so Docker/systemd restart the process.
         (A Docker "unhealthy" status alone never triggers a restart.)"""
         strikes = 0
+        previous_shed = 0
+        reported_shed = 0
+        next_notice = 0.0
         while True:
             await asyncio.sleep(interval)
             try:
                 h = await self.health()
             except Exception as exc:  # health itself failing counts as a strike
                 h = {"ok": False, "problems": [f"health check failed: {type(exc).__name__}"]}
+            shed = sum(self.metrics.counters.get(f"queue.{lane}.shed", 0) for lane in ("text", "media"))
+            now = time.monotonic()
+            pressure = _host_busy()
+            self.busy = pressure or shed > previous_shed
+            previous_shed = shed
+            if (pressure or shed > reported_shed) and now >= next_notice:
+                reason = "The VPS is under sustained load." if pressure else "Translation queues reached capacity."
+                await self.notify_owners(f"⏳ {reason} Requests that could not be queued since the last notice: "
+                                         f"{shed - reported_shed}. Check /status.")
+                reported_shed = shed
+                next_notice = now + 900
+            for notice in self.quota_watch.pending(self.gemini, self.deepl):
+                await self.notify_owners(notice)
             strikes = 0 if h["ok"] else strikes + 1
             if strikes >= 2:
                 problems = h["problems"]
@@ -250,6 +289,31 @@ class App:
                 await self.bot.send_message(oid, text)  # private chat only (positive id)
 
     # -- membership & setup ----------------------------------------------------------------------
+    async def is_chat_owner(self, chat_id: int, user_id: int) -> bool:
+        """Fresh Telegram ownership check; bot ownership never grants group ownership."""
+        try:
+            member = await self.bot.get_chat_member(chat_id, user_id)
+        except TelegramAPIError:
+            return False
+        return member.status == "creator"
+
+    async def is_chat_admin(self, chat_id: int, user_id: int) -> bool:
+        """The group's owner or an administrator (live getChatMember, cached 60 s; any error -> False)."""
+        key = (chat_id, user_id)
+        hit = self._admin_cache.get(key)
+        now = time.monotonic()
+        if hit is not None and now - hit[0] < 60:
+            return hit[1]
+        try:
+            m = await self.bot.get_chat_member(chat_id, user_id)
+            ok = m.status in ("creator", "administrator")
+        except TelegramAPIError:
+            ok = False
+        if len(self._admin_cache) > 10_000:
+            self._admin_cache.clear()
+        self._admin_cache[key] = (now, ok)
+        return ok
+
     async def _is_member(self, chat_id: int, user_id: int) -> bool:
         m = await self.bot.get_chat_member(chat_id, user_id)
         if m.status in ("left", "kicked"):

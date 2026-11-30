@@ -180,7 +180,7 @@ def make_deepl(handler: Any) -> tuple[DeepLProvider, list[httpx.Request]]:
         seen.append(req)
         if req.url.path.endswith("/languages"):
             kind = req.url.params["type"]
-            langs = ["EN", "ES", "DE", "FR", "RU", "JA"] if kind == "source" else \
+            langs = ["EN", "ES", "DE", "FR", "RU", "JA", "FA"] if kind == "source" else \
                 ["EN-US", "EN-GB", "ES", "DE", "FR", "RU", "JA", "PT-BR"]
             return httpx.Response(200, json=[{"language": x, "name": x} for x in langs])
         return handler(req)
@@ -280,3 +280,98 @@ async def test_gemini_bad_request_does_not_fail_over() -> None:
     with pytest.raises(ProviderError):
         await g.translate(TranslationJob("x", "en"), quality=False, timeout=10)
     assert len(seen) == 1
+
+
+@pytest.mark.parametrize(("text", "hint"), [("خیلی حال داد 😂", True), ("شرح حال دادگاه", False)])
+async def test_persian_idiom_preserves_real_context(text: str, hint: bool) -> None:
+    d, seen = make_deepl(lambda _: httpx.Response(200, json={"translations": [{"text": "result"}]}))
+    await d.load_languages()
+    job = TranslationJob(text, "en", source_hint="fa", reply_to=ContextLine("A", "دیروز چطور بود؟"))
+    await d.translate(job, quality=False, timeout=5)
+    context = json.loads(seen[-1].content)["context"]
+    assert context.startswith("دیروز چطور بود؟")
+    assert ("لذت‌بخش" in context) == hint
+    await d.aclose()
+
+
+def _daily_quota(req: httpx.Request) -> httpx.Response:
+    return httpx.Response(429, json={"error": {"status": "RESOURCE_EXHAUSTED", "details": [
+        {"@type": "type.googleapis.com/google.rpc.QuotaFailure",
+         "violations": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}]}})
+
+
+def _ok(req: httpx.Request) -> httpx.Response:
+    return httpx.Response(200, json=gemini_ok(
+        {"needs_translation": True, "source_language": "es", "translation": "oh well", "confidence": 0.9}))
+
+
+async def test_gemini_reserve_model_serves_when_both_flash_models_are_out_of_quota() -> None:
+    g, seen = make_gemini(lambda r: _ok(r) if "/models/res-m:" in r.url.path else _daily_quota(r),
+                          fallback_model="alt-m", reserve_model="res-m", hedge_s=0)
+    res = await g.translate(TranslationJob("ni modo", "en"), quality=False, timeout=10)
+    assert res.translation == "oh well" and res.model == "res-m"
+    assert [r.url.path.rsplit("/", 1)[-1] for r in seen] == [
+        "fast-m:generateContent", "alt-m:generateContent", "res-m:generateContent"]
+    # both daily caps are now known: the next request goes straight to the reserve
+    seen.clear()
+    res = await g.translate(TranslationJob("ni modo", "en"), quality=False, timeout=10)
+    assert res.model == "res-m" and [r.url.path.rsplit("/", 1)[-1] for r in seen] == ["res-m:generateContent"]
+    assert "res-m" in g.quota_snapshot()
+
+
+async def test_gemini_reserve_is_not_used_while_flash_capacity_remains_or_for_bad_requests() -> None:
+    g, seen = make_gemini(_ok, fallback_model="alt-m", reserve_model="res-m", hedge_s=0)
+    assert (await g.translate(TranslationJob("ni modo", "en"), quality=False, timeout=10)).model == "fast-m"
+    g, seen = make_gemini(lambda r: httpx.Response(400, json={"error": {"status": "INVALID_ARGUMENT"}}),
+                          fallback_model="alt-m", reserve_model="res-m", hedge_s=0)
+    with pytest.raises(ProviderError):
+        await g.translate(TranslationJob("ni modo", "en"), quality=False, timeout=10)
+    assert not any("/models/res-m:" in r.url.path for r in seen)
+
+
+async def test_gemini_reserve_does_not_read_images() -> None:
+    g, seen = make_gemini(lambda r: _ok(r) if "/models/res-m:" in r.url.path else _daily_quota(r),
+                          fallback_model="alt-m", reserve_model="res-m", hedge_s=0)
+    with pytest.raises(ProviderError):
+        await g._generate("vis-m", {"generationConfig": {}}, 10, max_wait=0.5, reserve_ok=False)
+    assert not any("/models/res-m:" in r.url.path for r in seen)
+
+
+async def test_gemini_translate_many_maps_each_requested_language() -> None:
+    def handler(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content)
+        doc = json.loads(body["contents"][0]["parts"][0]["text"])
+        assert doc["target_languages"] == ["English (en)", "Hindi (hi)"] and "target_language" not in doc
+        assert "SEVERAL TARGET LANGUAGES" in body["systemInstruction"]["parts"][0]["text"]
+        return httpx.Response(200, json=gemini_ok({"source_language": "es", "confidence": 0.9, "translations": [
+            {"language": "EN", "needs_translation": True, "translation": "oh well"},
+            {"language": "hi", "needs_translation": True, "translation": "कोई बात नहीं"},
+            {"language": "fr", "needs_translation": True, "translation": "tant pis"},
+            {"language": "hi", "needs_translation": True, "translation": "duplicate"}]}))
+
+    g, seen = make_gemini(handler)
+    out = await g.translate_many(TranslationJob("ni modo", "en"), ["en", "hi"], quality=False, timeout=10)
+    assert len(seen) == 1 and set(out) == {"en", "hi"}
+    assert out["en"].translation == "oh well" and out["hi"].translation == "कोई बात नहीं"
+    assert out["en"].input_tokens == 120 and out["hi"].input_tokens == 0  # one request's usage, counted once
+
+
+async def test_orchestrator_prefetch_through_the_real_gemini_request() -> None:
+    from translator_bot.detect import Detection, Verdict
+    from translator_bot.metrics import Metrics
+    from translator_bot.orchestrator import Orchestrator
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        doc = json.loads(json.loads(req.content)["contents"][0]["parts"][0]["text"])
+        assert doc["target_languages"] == ["English (en)", "Hindi (hi)"] and doc["message"] == "que onda wey"
+        return httpx.Response(200, json=gemini_ok({"source_language": "es", "confidence": 0.9, "translations": [
+            {"language": "en", "needs_translation": True, "translation": "what's up dude"},
+            {"language": "hi", "needs_translation": True, "translation": "क्या हाल है यार"}]}))
+
+    g, seen = make_gemini(handler, hedge_s=0)
+    o = Orchestrator({"gemini": g}, Metrics())
+    d = Detection("es", 0.9, Verdict.OTHER)
+    items = [(TranslationJob("que onda wey", t, "es"), d) for t in ("en", "hi")]
+    assert await o.prefetch(items, scope="-1") == 2 and len(seen) == 1
+    res = await o.translate(items[1][0], d, scope="-1")
+    assert res is not None and res.translation == "क्या हाल है यार" and len(seen) == 1

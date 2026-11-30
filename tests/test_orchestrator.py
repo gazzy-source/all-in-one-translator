@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 
 from tests.conftest import FakeProvider
 from translator_bot.detect import Detection, Verdict
@@ -166,3 +167,124 @@ async def test_romanized_output_escalates_then_falls_back_to_deepl() -> None:
                             det(lang="fr", informal=True))
     assert [q for _, q in g.jobs] == [False, True]
     assert res is not None and res.provider == "deepl"
+
+
+async def test_finglish_route_requires_explicit_persian_source() -> None:
+    d, g = FakeProvider("deepl", supported={"fa", "en"}), FakeProvider("gemini")
+    o = orch(deepl=d, gemini=g)
+    job = TranslationJob("bebakhshid dir kardam", "en", source_hint="fa", romanized=True)
+    assert [r.provider for r in o.route(job, det(lang="fa", romanized=True), "group")] == ["deepl", "gemini"]
+    assert [r.provider for r in o.route(TranslationJob(job.text, "en"), det(lang="fa", romanized=True),
+                                      "group")] == ["gemini"]
+
+
+async def test_persian_chat_readings_preserve_roles_plurality_and_context() -> None:
+    o = orch()
+    for source, expected in [
+        ("کلیدا پیششه، پیش من نیست.", "They have the keys. I don’t."),
+        ("کتاب پیششه.", "They have the book."),
+        ("فایل‌ها پیششه", "They have the files."),
+        ("من بهش گفتم، اون به من نگفت.", "I told them, but they didn’t tell me."),
+        ("گفت دیر می‌رسد.", "They said they’d be late."),
+    ]:
+        res = await o.translate(TranslationJob(source, "en", source_hint="fa"), det(lang="fa"))
+        assert res and res.translation == expected
+    for parent, expected in [("ممنون، چقدر باید بدم؟", "Oh, it’s nothing."), ("ممنون که فرستادی", None)]:
+        job = TranslationJob("قابل نداره.", "en", "fa", reply_to=ContextLine("B", parent))
+        res = await o.translate(job, det(lang="fa"))
+        assert (res.translation if res else None) == expected
+    for job in [
+        TranslationJob("گفت دیر می‌رسه.", "en", "fa", reply_to=ContextLine("B", "مادرم زنگ زد.")),
+        TranslationJob("گفت دیر می‌رسه؟", "en", "fa"),
+        TranslationJob("گفت دیر می‌رسه.", "en", "fa", context=(ContextLine("C", "خواهرم فردا میاد"),)),
+        TranslationJob("من نگفتم دیر می‌رسه.", "en", "fa"),
+        TranslationJob("کلیدا پیششه.", "en", "fa", glossary=(("کلید", "keycard"),)),
+        TranslationJob("قابل نداره.", "en", "fa", reply_to=ContextLine("B", "نگفتم چقدر باید بدم.")),
+    ]:
+        assert await o.translate(job, det(lang="fa")) is None
+
+
+async def test_persian_chat_readings_defer_when_the_subject_may_not_be_a_person() -> None:
+    o = orch()
+    order = (ContextLine("C", "سفارشم هنوز نرسیده"),)
+    for job in [
+        # "said it will arrive late": an order, bus or parcel must not become "they'd be late"
+        TranslationJob("گفت دیر می‌رسه.", "en", "fa", context=order),
+        # a subject-less arrival question does not establish a person antecedent
+        TranslationJob("گفت دیر می‌رسه.", "en", "fa", reply_to=ContextLine("B", "کی می‌رسه؟")),
+        TranslationJob("کلیدا پیششه.", "en", "fa", reply_to=ContextLine("B", "چه وقت می‌رسه؟")),
+        TranslationJob("من بهش گفتم، اون به من نگفت.", "en", "fa", reply_to=ContextLine("B", "کی میرسه؟")),
+        # colloquial and English gender cues defer to contextual translation
+        TranslationJob("کلیدا پیششه.", "en", "fa", context=(ContextLine("C", "مامانم کجاست؟"),)),
+        TranslationJob("کلیدا پیششه.", "en", "fa", context=(ContextLine("C", "خاله‌ام امروز میاد"),)),
+        TranslationJob("کلیدا پیششه.", "en", "fa", context=(ContextLine("C", "Ask my wife"),)),
+        TranslationJob("کلیدا پیششه.", "en", "fa", context=(ContextLine("C", "آقاهه رفت"),)),
+        TranslationJob("من بهش گفتم، اون به من نگفت.", "en", "fa", context=(ContextLine("C", "I called him"),)),
+    ]:
+        assert await o.translate(job, det(lang="fa")) is None, job
+    colleague = ContextLine("B", "از همکارت خبر داری؟")
+    for job, expected in [
+        (TranslationJob("گفت دیر می‌رسه.", "en", "fa", reply_to=colleague), "They said they’d be late."),
+        (TranslationJob("گفت دیر میرسه", "en", "fa"), "They said they’d be late."),
+        (TranslationJob("گفت دیر می رسه", "en", "fa"), "They said they’d be late."),
+        (TranslationJob("کلیدا پیششه.", "en", "fa", context=order), "They have the keys."),
+        (TranslationJob("من بهش گفتم ولی اون به من نگفت.", "en", "fa"), "I told them, but they didn’t tell me."),
+        (TranslationJob("قابل نداره", "en", "fa", reply_to=ContextLine("B", "چقدر شد؟")), "Oh, it’s nothing."),
+    ]:
+        res = await o.translate(job, det(lang="fa"))
+        assert res and res.translation == expected, job
+
+
+async def test_prefetch_translates_all_gemini_targets_in_one_request() -> None:
+    g = FakeProvider("gemini")
+    o = orch(gemini=g)
+    base = TranslationJob("que onda wey", "en", "es")
+    items = [(base, det()), (TranslationJob("que onda wey", "hi", "es"), det()),
+             (TranslationJob("que onda wey", "fr", "es"), det())]
+    assert await o.prefetch(items, scope="-1") == 3
+    assert g.multi_calls == 1 and len(g.jobs) == 3
+    for job, d in items:
+        res = await o.translate(job, d, scope="-1")
+        assert res is not None and res.translation == f"[{job.target}] que onda wey"
+    assert len(g.jobs) == 3  # served from the cache: no further requests
+
+
+async def test_prefetch_leaves_invalid_or_deepl_targets_to_the_normal_path() -> None:
+    g, d = FakeProvider("gemini"), FakeProvider("deepl", supported={"es", "en", "hi"})
+    g.overrides["que onda wey"] = "kya scene hai"  # Latin script: invalid for Hindi, fine for English
+    o = orch(gemini=g, deepl=d)
+    clean = "Vamos a la playa mañana por la tarde"
+    items = [(TranslationJob("que onda wey", "en", "es"), det()), (TranslationJob("que onda wey", "hi", "es"), det()),
+             (TranslationJob(clean, "en", "es"), det())]
+    assert await o.prefetch(items, scope="-1") == 1  # only English passed validation
+    assert g.multi_calls == 1 and [j.target for j, _ in g.jobs] == ["en", "hi"]  # clean prose stays on DeepL
+    await o.translate(items[1][0], det(), scope="-1")
+    assert len(g.jobs) > 2  # Hindi was translated again on its own
+    single = orch(gemini=FakeProvider("gemini"))
+    assert await single.prefetch(items[:1], scope="-1") == 0  # one target: no batch request
+
+
+async def test_prefetch_failure_is_silent_and_keeps_targets_translatable() -> None:
+    g = FakeProvider("gemini")
+    g.fail = [ErrorKind.QUOTA]
+    o = orch(gemini=g)
+    items = [(TranslationJob("que onda wey", t, "es"), det()) for t in ("en", "hi")]
+    assert await o.prefetch(items, scope="-1") == 0
+    res = await o.translate(items[0][0], det(), scope="-1")
+    assert res is not None and res.translation == "[en] que onda wey"
+
+
+async def test_prefetch_does_not_cache_a_target_named_as_the_source() -> None:
+    """One shared source label must not silence a reader of that language on code-switched text."""
+    g = FakeProvider("gemini")
+    o = orch(gemini=g)
+    items = [(TranslationJob("que onda bro, see you", t, "es", mixed=True), det(mixed=True)) for t in ("en", "es")]
+    g.overrides["que onda bro, see you"] = "what's up bro, see you"
+    real = g.translate
+
+    async def labelled(job: TranslationJob, *, quality: bool, timeout: float) -> TranslationResult:
+        res = await real(job, quality=quality, timeout=timeout)
+        return replace(res, source_lang="en")  # the batch names English for every target
+
+    g.translate = labelled  # type: ignore[method-assign]
+    assert await o.prefetch(items, scope="-1") == 1  # Spanish cached; English left to its own request

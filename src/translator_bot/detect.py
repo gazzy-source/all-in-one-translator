@@ -25,6 +25,7 @@ from typing import Any
 import regex as re
 from wordfreq import zipf_frequency
 
+from translator_bot import persian
 from translator_bot.languages import LANGUAGES
 from translator_bot.textutil import LAUGH_RE, ContentKind, profile_text, script_counts
 
@@ -196,9 +197,17 @@ class LanguageDetector:
                     det.verdict = Verdict.UNSURE
             # chat laughter ("555", "ㅋㅋㅋ", "хахаха", "ههههه", "草") marks informal chat -> the LLM route
             # (DeepL leaves "555" untranslated and renders slang as textbook prose)
-            if _has_laughter(text):
+            if _has_laughter(text) or (det.lang == "fa" and persian.CHAT_IDIOM.search(prof.core)):
                 det.informal = True
             return det
+        # In English-dominant code-switching, auto-detection can label the entire line English and drop it.
+        # Identify the Arabic-script segment independently; Arabic and Urdu share the same script.
+        if target == "en" and non_latin.get("Arabic", 0) / total >= 0.15:
+            segment = " ".join(re.findall(r"[\p{Arabic}\u200c]+", prof.core))
+            part = self._detect_non_latin(segment, "Arabic", target)
+            if part.lang == "fa" and part.confidence >= 0.8:
+                part.mixed = True
+                return part
         det = self._detect_latin(prof.core, words, target)
         if det.lang == "vi" and prof.core.isascii():
             det.informal = True  # Vietnamese typed without diacritics: DeepL misreads it (live: "hotpot" lost)
@@ -298,6 +307,13 @@ class LanguageDetector:
 
         informal = any(w in EN_SLANG or w in NEUTRAL_TOKENS or LAUGH_RE.match(w) for w in words)
         n = len(content)
+
+        finglish = persian.finglish_words(content)
+        if finglish:
+            mixed = self._english_words([w for w in content if w not in finglish]) >= 3
+            verdict = Verdict.OTHER if target_base != "fa" else (Verdict.UNSURE if mixed else Verdict.TARGET)
+            return Detection("fa", 0.85, verdict, romanized=True, mixed=mixed, informal=True,
+                             signals={"rule": "finglish"})
 
         # Lexicon evidence
         hing = sum(self._hinglish.get(w, 0.0) for w in content)

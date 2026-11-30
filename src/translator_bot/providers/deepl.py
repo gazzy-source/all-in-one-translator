@@ -14,6 +14,7 @@ from typing import Any
 import httpx
 import regex as re
 
+from translator_bot import persian
 from translator_bot.languages import same_language
 from translator_bot.providers.base import ErrorKind, ProviderError, TranslationJob, TranslationResult
 from translator_bot.resilience import SlidingWindowLimiter
@@ -150,6 +151,17 @@ class DeepLProvider:
         ctx = [c.text for c in job.context[-4:]]
         if job.reply_to:
             ctx.append(job.reply_to.text)
+        if (job.source_hint == "fa" and not job.glossary
+                and re.search(r"(?<!\p{L})حال\s+داد(?!\p{L})", html_to_plain(src_html))):
+            # A laughing emoji otherwise biases "that was enjoyable" toward "that was funny".
+            ctx.append("«حال داد» در فارسی محاوره‌ای یعنی لذت‌بخش بود یا خوش گذشت.")
+        if job.source_hint == "fa" and not job.glossary:
+            if job.romanized:
+                spelling = persian.reading(job.text)
+                if spelling:
+                    ctx.append(spelling)
+            elif re.search(r"(?<!\p{L})خیلی\s+چسبید(?!\p{L})", html_to_plain(src_html)):
+                ctx.append("«چسبید» در گفتار می‌تواند یعنی خیلی لذت بردم یا خیلی خوش گذشت.")
         if ctx:
             body["context"] = "\n".join(html_to_plain(c) for c in ctx)[:2000]  # context is not billed
         t0 = time.perf_counter()

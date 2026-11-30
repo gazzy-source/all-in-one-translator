@@ -1,5 +1,85 @@
 # Changelog
 
+## Unreleased
+
+* Short Persian chat constructions preserve who spoke, singular/plural possessions and price-related courtesy.
+  Fixed readings apply only when the subject is a person: replies to "when does it arrive?" and chats about an
+  order or with a gender cue (including colloquial kinship words) go to contextual translation.
+
+* `/revoke` says when the member still receives translations through bot-owner approval or `/approveall`,
+  instead of reporting a revocation that has no effect. Private group controls require a current approval in
+  an enabled group the person still belongs to.
+
+* Help, settings and privacy text match behaviour: `/tr` offers Send only with inline access; private-only
+  readers no longer see the group-only "show original" toggle; the write-in language shows "Automatic" when
+  unset; Help mentions the group daily limit; privacy lists media sent to Gemini, stored names and detected
+  languages, cache lifetimes and what `/forgetme` removes; `/terms` reflects a disabled paywall; owner
+  notices and media-length labels follow configuration; recipient names are no longer HTML-escaped in buttons.
+
+* `GEMINI_BATCH_TARGETS` (on by default): group text for several reader languages uses one Gemini request
+  instead of one per language. Live comparison on 72 message/language pairs: 53 → 12 Gemini requests, no pair
+  worse on any check. Each language's answer is validated on its own; `false` restores the old path.
+
+* Owners are told once when Gemini's daily or DeepL's monthly free quota is 90% used and when it runs out.
+
+* Optional `GEMINI_RESERVE_MODEL`: a text-only model with its own free quota, used only after both Flash-Lite
+  models are out of quota or rate-limited. Off by default; Gemma 4 and Gemini 3.5 Flash did not pass the
+  benchmark (see PLAN.md).
+
+* README corrected: no language labels on group translations, no private-chat footer, per-role hidden
+  commands, inline access default, current benchmark figures, temporary media files and the full command list.
+
+* A reader can recover translations and corrections held back by Telegram send limits in private `/recent`.
+
+* Mixed Persian/English chat and corroborated Finglish forms keep a Persian source hint. Fully recognized
+  Finglish phrases can supply a native-script reading for translation and quoted replies.
+
+* Persian chat translation recognizes common Finglish verb forms and idioms. Supported providers receive
+  an explicit Persian source hint for confident Latin-script Persian. Number checks accept native thousands
+  and decimal separators and equivalent Persian-digit clock times.
+
+* Private Help Center with guided navigation, configuration-aware media and Stars help, personal settings
+  and a separate owner section. Group mute controls recheck eligibility and membership.
+* Private owner alerts for sustained VPS pressure or rejected translation work, at most once per 15 minutes.
+  Help shows a busy notice while the last health sample indicates pressure.
+
+* Personal **I also read** picker covers all supported languages. Confidently identified single-language
+  group text is skipped before provider calls; mixed/uncertain text remains eligible. Captions and media
+  are filtered independently, and Chinese script variants stay distinct.
+* Personal **Show the original** setting adds an original-text quote to group translations.
+* Consecutive same-sender text extends a reader's last private bubble within 20 seconds when order,
+  language and display preferences match. Concurrent deliveries are serialized per reader; expired or
+  oversized bubbles start fresh, and corrections preserve other messages in a shared bubble.
+* Recheck recipients after translation so revocations, pauses and language changes during provider calls
+  take effect before delivery.
+* Preferences use a new migration 5, preserving upgrades from deployed schema 3 and committed schema 4.
+* Repair the provider smoke test for the current multi-target vision API; generate its synthetic image
+  with Pillow so it also runs inside the production container without the test fixtures.
+
+## 1.4.0 — 2026-11-23
+
+### Added
+* **Groups run themselves — no bot owner needed.** A group works as soon as anyone adds the bot
+  (`ENABLE_NEW_GROUPS=all` is the new default); whoever adds/promotes it gets the setup steps privately.
+* **Group admins approve their members** (hidden reply `/approve` / `/revoke`, valid in that group only), or
+  **`/approveall`** — everyone in the group reads everyone in their own language, both ways (people are picked
+  up as they write, join or use `/tr`); `/revokeall` goes back to one by one.
+
+* **Group admins** can also manage the group's **`/glossary`** (names, in-jokes kept as they are).
+* **`GROUP_DAILY_LIMIT`** (1,500 translated messages per group per day; 0 = unlimited): one busy self-serve group
+  can't drain the shared AI quota.
+
+### Security
+* Group-admin approval is scoped to that group only: it never counts as global approval (private-chat caps,
+  inline access and billing use bot-owner approval only) — anyone can be the admin of their own group.
+
+### Changed
+* **`/tr your text`** translates into every language the group reads (one line and one Copy button each),
+  skipping the ones the text is already in — live: "/tr kya horha hai" from an English reader only tried Hindi
+  and said "already Hindi" while the English reader got nothing.
+* **`/tr` answers instantly** ("⏳ Translating…") and the result replaces it in place; a generous per-user limit
+  so approved members never feel it.
+
 ## 1.3.0 — 2026-11-23
 
 ### Added

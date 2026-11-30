@@ -36,6 +36,11 @@ class Settings(BaseSettings):
     # temperature 0 and 0.2; 3.1-flash-lite garbled none. "Quality" = same model with more thinking.
     gemini_quality_model: str = Field("gemini-3.1-flash-lite", alias="GEMINI_QUALITY_MODEL")
     gemini_fallback_model: str | None = Field("gemini-3.5-flash-lite", alias="GEMINI_FALLBACK_MODEL")
+    # Text-only reserve on the same free key with its own quota, used only after both models above run out.
+    gemini_reserve_model: str | None = Field(None, alias="GEMINI_RESERVE_MODEL")
+    # One Gemini request for all reader languages of a group message instead of one per language. Live A/B
+    # (2026-11-30, 72 pairs): 53 -> 12 Gemini requests, no pair worse on any check (PLAN.md). false = old path.
+    gemini_batch_targets: bool = Field(True, alias="GEMINI_BATCH_TARGETS")
     gemini_fast_thinking: str = Field("MINIMAL", alias="GEMINI_FAST_THINKING")
     gemini_quality_thinking: str = Field("LOW", alias="GEMINI_QUALITY_THINKING")
     gemini_vision_model: str = Field("gemini-3.5-flash-lite", alias="GEMINI_VISION_MODEL")
@@ -87,7 +92,8 @@ class Settings(BaseSettings):
     queue_max: int = Field(500, alias="QUEUE_MAX", ge=10)
     per_chat_queue_max: int = Field(40, alias="PER_CHAT_QUEUE_MAX", ge=1)
     # Ephemeral-message rate limits are not documented by Telegram; this is a conservative local cap.
-    ephemeral_per_chat_per_min: int = Field(60, alias="EPHEMERAL_PER_CHAT_PER_MIN", ge=1)
+    ephemeral_per_chat_per_min: int = Field(360, alias="EPHEMERAL_PER_CHAT_PER_MIN", ge=1)
+    ephemeral_per_reader_per_min: int = Field(60, alias="EPHEMERAL_PER_READER_PER_MIN", ge=1)
     global_sends_per_s: int = Field(25, alias="GLOBAL_SENDS_PER_S", ge=1)  # Telegram: ~30/s
     inline_per_min: int = Field(30, alias="INLINE_PER_MIN", ge=1)
     private_per_min: int = Field(12, alias="PRIVATE_PER_MIN", ge=1)  # 1:1 translations per user per minute
@@ -110,7 +116,10 @@ class Settings(BaseSettings):
     inline_access: Literal["approved", "everyone"] = Field("approved", alias="INLINE_ACCESS")
     # who may use the 1:1 translator in a private chat with the bot (group translations always need approval)
     private_access: Literal["approved", "everyone"] = Field("everyone", alias="PRIVATE_ACCESS")
-    enable_new_groups: Literal["owner_added", "all", "none"] = Field("owner_added", alias="ENABLE_NEW_GROUPS")
+    # all = a group works as soon as anyone adds the bot (its admins run it; the bot owner isn't needed)
+    enable_new_groups: Literal["owner_added", "all", "none"] = Field("all", alias="ENABLE_NEW_GROUPS")
+    # translated messages per group per day (0 = unlimited): one busy self-serve group can't drain the shared quota
+    group_daily_limit: int = Field(1500, alias="GROUP_DAILY_LIMIT", ge=0)
 
     # --- Storage / logging ----------------------------------------------------------------------
     database_path: Path = Field(Path("data/translator.sqlite3"), alias="DATABASE_PATH")
@@ -126,6 +135,12 @@ class Settings(BaseSettings):
         if isinstance(v, int):
             return [v]
         return v
+
+    @field_validator("gemini_fallback_model", "gemini_reserve_model", mode="before")
+    @classmethod
+    def _empty_is_unset(cls, v: object) -> object:
+        """`GEMINI_RESERVE_MODEL=` in .env means "not configured", exactly like leaving the line out."""
+        return None if isinstance(v, str) and not v.strip() else v
 
     @field_validator("default_target_lang")
     @classmethod

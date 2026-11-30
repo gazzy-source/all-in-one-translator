@@ -71,3 +71,46 @@ def test_laughter_in_any_script_and_accentless_vietnamese_are_informal(detector:
     assert detector.detect("toi nay di an lau khong may ba", "en").informal
     for text in ("Где встречаемся завтра?", "मीटिंग कल है", "hôm nay mệt xỉu luôn á"):
         assert not detector.detect(text, "en").informal, text
+
+
+@pytest.mark.parametrize("text", [
+    "bebakhshid dir kardam, tu trafik budam",
+    "kheyli khaste boodam",
+    "salam chetori khoobi?",
+])
+def test_romanized_persian_uses_chat_route(detector: LanguageDetector, text: str) -> None:
+    result = detector.detect(text, "en")
+    assert result.lang == "fa" and result.romanized and result.verdict is Verdict.OTHER
+    assert detector.detect(text, "fa").verdict is Verdict.TARGET
+
+
+def test_finglish_needs_distinct_evidence(detector: LanguageDetector) -> None:
+    for text in ("Salam, are we meeting tomorrow?", "merci merci", "kardam kardam", "yalla habibi"):
+        assert detector.detect(text, "en").lang != "fa"
+    assert detector.detect("bebakhshid nemidunam please check the schedule", "fa").verdict is not Verdict.TARGET
+
+
+def test_persian_idiom_uses_informal_route(detector: LanguageDetector) -> None:
+    assert detector.detect("دمت گرم داداش، خیلی حال داد 😂", "en").informal
+
+
+@pytest.mark.parametrize("text", [
+    "من فردا online نیستم، please ping Sara instead.",
+    "dastet dard nakone ke montazer mundi",
+    "man nagofteam alan bia",
+    "nemitunam biam, farda emtehan daram",
+])
+def test_source_for_persian_chat_replies(detector: LanguageDetector, text: str) -> None:
+    d = detector.detect(text, "en")
+    assert d.lang == "fa" and d.verdict is Verdict.OTHER
+    assert d.romanized == text.isascii()
+    assert d.mixed == (not text.isascii())
+
+
+def test_finglish_readings_leave_names_handles_and_unknown_words_alone() -> None:
+    from translator_bot import persian
+
+    assert persian.reading("man nagofteam alan bia") == "من نگفتم الان بیا"
+    assert persian.reading("dastet dard nakone 🙏🏽") == "دستت درد نکنه 🙏🏽"
+    for text in ("man nagofteam Alan bia", "@alan man nagofteam bia", "man nagofteam unknown bia", "man alan bia"):
+        assert persian.reading(text) is None

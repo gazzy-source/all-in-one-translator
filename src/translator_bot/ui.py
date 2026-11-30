@@ -33,6 +33,9 @@ def language_menu(current: str | None, prefix: str = "lang") -> InlineKeyboardMa
     pop = [lang_button(LANGUAGES[c], current, prefix) for c in codes]
     rows = _rows(pop, 3)
     rows.append([_btn("🌍 More languages A–Z ›", f"{prefix}:page:0")])
+    if prefix == "ilang":
+        rows.append([_btn(("✅ " if current is None else "") + "↺ Automatic (your groups’ languages)", "ilang:auto")])
+    rows.append([_btn("🌐 Help Home", "help:home")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -51,6 +54,7 @@ def language_page(page: int, current: str | None, prefix: str = "lang") -> Inlin
     if page < pages - 1:
         nav.append(_btn("Next ›", f"{prefix}:page:{page + 1}"))
     rows.append(nav)
+    rows.append([_btn("🌐 Help Home", "help:home")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -67,43 +71,25 @@ LANGUAGE_PROMPT = (
 MEDIA_TYPES = "text, stickers, GIFs, photos, videos and voice notes"
 
 
-def _how_lines(*, uid: int, bot_username: str, approved: bool, private_ok: bool, inline_ok: bool,
-               max_seconds: int) -> list[str]:
-    """The three ways to use the bot, one short line each (shared by /start and /help)."""
-    lines = []
+def home(user: User, default_lang: str, *, approved: bool, private_ok: bool) -> tuple[str, InlineKeyboardMarkup]:
+    lang = user.effective_lang or default_lang
+    lines = [f"<b>Your translator</b> · {html.escape(lang_name(lang))}"]
     if private_ok:
-        lines.append(f"📩 <b>Here</b> — send or forward text, stickers, GIFs, photos or voice (≤ {max_seconds} s)")
+        lines.append("To translate, send or forward a message here.")
     if approved:
-        lines.append("💬 <b>Groups</b> — translations appear right in the chat, visible <b>only to you</b>")
-        lines.append("↩️ <b>Reply /tr</b> to any message to translate it · <b>/tr your text</b> → the group's "
-                     "language, ready to copy or send (only you see it)")
+        lines.append("Automatic group translations are paused." if user.paused else
+                     "Group translations appear beside the conversation.")
     else:
-        lines.append(f"💬 <b>Groups</b> — ask the owner to approve you · your ID <code>{uid}</code>")
-    if inline_ok:
-        lines.append(f"✍️ <b>Anywhere</b> — type <code>@{html.escape(bot_username)} hello</code>, tap to send")
-    return lines
-
-
-def welcome(user: User, *, default_lang: str, is_owner: bool, bot_username: str = "this_bot",
-            approved: bool = True, private_ok: bool = True, inline_ok: bool = True, max_seconds: int = 60) -> str:
-    lang = html.escape(lang_name(user.effective_lang or default_lang))
-    name = html.escape((user.first_name or "").strip()[:40])
-    lines = [f"👋 <b>Hi{' ' + name if name else ''}! I translate into {lang}.</b>", ""]
-    lines += _how_lines(uid=user.user_id, bot_username=bot_username, approved=approved, private_ok=private_ok,
-                        inline_ok=inline_ok, max_seconds=max_seconds)
-    lines.append("")
-    if not user.lang:
-        lines.append("<i>Picked automatically — change it below.</i>" if user.effective_lang
-                     else f"<i>{html.escape(lang_name(default_lang))} is selected by default — choose yours below.</i>")
-    elif user.paused and approved:
-        lines.append("⏸ Group translations are paused — /resume")
-    lines.append("/help · /language" + (" · 👑 /status" if is_owner else ""))
-    return "\n".join(lines)
+        lines.append("For group translations, ask a group admin to reply /approve to your message.")
+    rows = [[_btn("Recent translations", "recent:menu:0")]] if approved else []
+    rows += [[_btn("Change language", "lang:menu"), _btn("Settings", "me:show")],
+             [_btn("Help", "help:home")]]
+    return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 ACCESS_DENIED = (
-    "🔒 This translator only works for people approved by its owner.\n"
-    "Send the owner your Telegram ID: <code>{uid}</code>"
+    "🔒 Ask a group admin to approve you — they reply /approve to one of your messages in the group "
+    "(only they see it). Your Telegram ID: <code>{uid}</code>"
 )
 
 
@@ -113,59 +99,8 @@ def flag(code: str | None) -> str:
     return (lg.flag if lg and lg.flag else "🌐") if code else "🌐"
 
 
-def lang_source(user: User | None) -> str:
-    """Where the reader's language comes from, in a few words."""
-    if user is None or user.lang:
-        return "your choice" if user is not None and user.lang else "default"
-    if user.lang_guess:
-        return "auto · from how you write"
-    if user.tg_lang:
-        return "auto · from your Telegram app"
-    return "default"
-
-
-def help_text(*, uid: int, lang: str, bot_username: str, approved: bool, private_ok: bool, inline_ok: bool,
-              max_seconds: int = 60, is_owner: bool = False, paused: bool = False, user: User | None = None,
-              groups: int | None = None, plan_line: str | None = None) -> str:
-    """/help: who I am for you right now, the three ways to use me, then collapsible help and commands."""
-    status = f"{flag(lang)} <b>{html.escape(lang_name(lang))}</b> <i>({lang_source(user)})</i>"
-    if paused and approved:
-        status += " · ⏸ paused"
-    lines = [status]
-    if approved and groups is not None:
-        lines.append(f"💬 Translating for you in <b>{groups}</b> group{'' if groups == 1 else 's'}" if groups
-                     else "💬 Not in a translated group yet")
-    if plan_line:
-        unlimited = user is not None and (user.lifetime or user.free_pass)
-        lines.append(plan_line + ("" if unlimited else " · /buy"))
-    lines.append("")
-    lines += _how_lines(uid=uid, bot_username=bot_username, approved=approved, private_ok=private_ok,
-                        inline_ok=inline_ok, max_seconds=max_seconds)
-    tips = ["Your own messages and ones already in your language are skipped.",
-            "The bot must be an admin in the group (no rights needed)."]
-    tips.append("Check you haven't muted that group: /groups" if approved
-                else f"Ask the owner to approve you · your ID <code>{uid}</code>")
-    tips.append("Stickers/GIFs need readable text; voice and video up to " + str(max_seconds) + " s.")
-    cmds = ["/language — change your language", "/settings — preferences"]
-    if approved:
-        cmds += ["/groups — mute me in one group", "/pause · /resume — group translations"]
-    if plan_line:
-        cmds.append("/buy — more private translations · /paysupport — payment help · /terms")
-    cmds.append("/privacy · /forgetme — your data")
-    if is_owner:
-        cmds.append("👑 /recipients · /chats · /status · /approvefree · /refund")
-    nl = chr(10)
-    lines += ["", "<blockquote expandable>❓ <b>Not getting a translation?</b>" + nl
-              + nl.join("• " + t for t in tips) + "</blockquote>",
-              "<blockquote expandable>⌨️ <b>All commands</b>" + nl + nl.join(cmds) + "</blockquote>"]
-    return nl.join(lines)
-
-
-def help_kb(lang: str | None = None, *, approved: bool = True) -> InlineKeyboardMarkup:
-    rows = [[_btn(f"{flag(lang)} Change language", "lang:menu"), _btn("⚙️ Settings", "me:show")]]
-    rows.append([_btn("👥 My groups", "me:mygroups"), _btn("🔒 Privacy", "me:privacy")] if approved
-                else [_btn("🔒 Privacy", "me:privacy")])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+def help_back_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[_btn("🌐 Help Home", "help:home")]])
 
 
 def paywall_kb(plan: Plan) -> InlineKeyboardMarkup:
@@ -176,6 +111,11 @@ def paywall_kb(plan: Plan) -> InlineKeyboardMarkup:
 
 
 def terms_text(plan: Plan) -> str:
+    if not plan.enabled:
+        return ("<b>Terms</b>\n• Private-chat translations are free here; nothing is sold.\n"
+                "• Translations are made by AI services and may contain mistakes; delivery speed depends on "
+                "Telegram and those services.\n"
+                "• Group translations are free for eligible, approved group members.")
     return (
         "<b>Terms of purchase</b>\n"
         f"• Everyone gets {plan.free:,} free private-chat translations. After that: {plan.pack_size:,} more for "
@@ -185,83 +125,123 @@ def terms_text(plan: Plan) -> str:
         "• \"Lifetime\" means for as long as this bot is operated. Translations are made by AI services and may "
         "contain mistakes; delivery speed depends on Telegram and those services.\n"
         "• Problems or refund requests: /paysupport. Refunds are made in Stars to the same account.\n"
-        "• Group translations aren't sold; they're for members approved by the owner."
+        "• Group translations are free for eligible, approved group members."
     )
 
 
-PRIVACY = (
-    "<b>Privacy</b>\n"
-    "• To translate, the bot receives group messages (as an admin) and what you send it here. Message text "
-    "is processed in memory, never written to disk, and never logged.\n"
-    "• Text that needs translating is sent to the translation services (DeepL, Google Gemini); their privacy "
-    "terms apply to what they receive.\n"
-    "• Media (stickers, GIFs, photos, voice notes, videos) is downloaded temporarily, processed and "
-    "deleted immediately. Text recognized in stickers/GIFs is cached by Telegram file id for reuse.\n"
-    "• Stored: your user ID, chosen languages, pause/mute settings, approval status, and message/delivery "
-    "IDs (no content) for up to 48 h to handle edits and avoid duplicates.\n"
-    "• Translations are shown only to you via Telegram ephemeral messages. Telegram may not deliver them when "
-    "you're offline and may remove them later; this is not end-to-end encryption.\n"
-    "• Purchases: Telegram processes Stars payments; the bot keeps the payment ID, amount and what it unlocked "
-    "(needed for refunds) and a count of your private-chat translations.\n"
-    "/forgetme deletes your preferences and delivery records (purchases and usage counts are kept)."
-)
+def privacy_text(cache_days: int, retention_h: int) -> str:
+    return (
+        "<b>Privacy</b>\n"
+        "• To translate, the bot receives group messages (as an admin) and what you send it here. Message text "
+        "is processed in memory, never written to disk, and never logged.\n"
+        "• Text that needs translating is sent to the translation services (DeepL, Google Gemini). Stickers, GIFs, "
+        "photos, video frames and voice audio may be sent to Google Gemini to read text and speech. Their privacy "
+        "terms apply to what they receive.\n"
+        "• Media is downloaded temporarily, processed and deleted immediately. "
+        + (f"Text recognized in shared stickers/GIFs and its translations are cached by Telegram file id for reuse, "
+           f"for up to {cache_days} days.\n" if cache_days > 0 else "Recognized text is not kept for reuse.\n")
+        +
+        "• Stored: your user ID and first name, chosen and automatically detected languages (including your Telegram "
+        "app language), pause/mute settings, approval status, the groups you were seen writing in, and "
+        f"message/delivery IDs (no content) for up to {retention_h} h to handle edits and avoid duplicates.\n"
+        "• Translations are shown only to you via Telegram ephemeral messages. Telegram may not deliver them when "
+        "you're offline and may remove them later; this is not end-to-end encryption.\n"
+        "• Translations are kept in memory for reuse for up to 6 hours; /recent keeps yours for up to 15 minutes. "
+        "Nothing in memory survives a restart. Pages opened here remain in your Telegram chat.\n"
+        "• Purchases: Telegram processes Stars payments; the bot keeps the payment ID, amount and what it unlocked "
+        "(needed for refunds) and a count of your private-chat translations.\n"
+        "/forgetme deletes preferences, group-specific records and delivery history. Bot-owner approval, free passes, "
+        "purchases and private usage counts are kept."
+    )
 
 
 def settings_kb(user: User, default_lang: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [_btn(f"🌐 Language: {lang_name(user.effective_lang or default_lang)}", "lang:menu")],
-        [_btn("▶️ Resume translations" if user.paused else "⏸ Pause translations", "me:pause")],
+        [_btn("▶️ Resume translations" if user.paused else "⏸ Pause translations", "me:resume" if user.paused else "me:stop")],
         [_btn(("✅" if user.dm_fallback else "⬜") + " Private-chat backup if in-group delivery fails",
-              "me:dm")],
-        [_btn(f"✍️ Inline target: {lang_name(user.inline_lang or 'en')}", "ilang:menu")],
+              "me:dm:off" if user.dm_fallback else "me:dm:on")],
+        [_btn("📚 I also read: " + (", ".join(flag(c) for c in sorted(user.also_reads_set)) or "—"), "also:menu")],
+        [_btn(("✅" if user.show_original else "⬜") + " Show the original above translations", "me:orig:off" if user.show_original else "me:orig:on")],
+        [_btn("✍️ Write-in language (/tr, inline): " + (lang_name(user.inline_lang) if user.inline_lang
+                                                            else "Automatic"), "ilang:menu")],
         [_btn("👥 My groups", "me:groups"), _btn("🔒 Privacy", "me:privacy")],
+        [_btn("‹ Home", "home:open")],
     ])
 
 
-def settings_text(user: User, default_lang: str) -> str:
-    return (
-        "<b>Your settings</b>\n"
-        f"Language: <b>{html.escape(lang_name(user.effective_lang or default_lang))}</b>"
-        f"{' (default)' if not user.lang else ''}\n"
-        f"Translations: {'⏸ paused' if user.paused else '▶️ active'}\n"
-        f"Private-chat backup: {'on' if user.dm_fallback else 'off'} — if a private in-group translation can't "
-        "be delivered, send it to this chat instead (never to the group).\n"
-        f"Inline translator target: {html.escape(lang_name(user.inline_lang or 'en'))}"
-    )
+ALSO_PROMPT = ("📚 <b>Languages you also read</b>\nAutomatic group translations skip messages confidently identified "
+               "as one of these languages. Mixed or uncertain messages may still be translated. "
+               "Tap to switch on/off. You can always request a translation with /tr.")
 
 
-def groups_kb(groups: list[tuple[Chat, bool]]) -> InlineKeyboardMarkup:
-    rows = [[_btn(("🔕 " if muted else "🔔 ") + (c.title or str(c.chat_id))[:40], f"me:mute:{c.chat_id}")]
+def also_reads_kb(user: User, default_lang: str, page: int = 0) -> InlineKeyboardMarkup:
+    mine = user.effective_lang or default_lang
+    picked = user.also_reads_set
+    codes = [c for c in POPULAR if c in LANGUAGES and c != mine]
+    codes += sorted((c for c in LANGUAGES if c != mine and c not in codes), key=lambda c: LANGUAGES[c].name)
+    pages = max(1, (len(codes) + PAGE - 1) // PAGE)
+    page = max(0, min(page, pages - 1))
+    buttons = [_btn(("✅ " if c in picked else flag(c) + " ") + LANGUAGES[c].native, f"also:{'remove' if c in picked else 'add'}:{c}:{page}")
+               for c in codes[page * PAGE:(page + 1) * PAGE]]
+    nav = []
+    if page:
+        nav.append(_btn("‹ Back", f"also:page:{page - 1}"))
+    if page + 1 < pages:
+        nav.append(_btn("More languages ›", f"also:page:{page + 1}"))
+    return InlineKeyboardMarkup(inline_keyboard=[*_rows(buttons, 3), *([nav] if nav else []),
+                                                 [_btn("✔️ Done", "also:done")]])
+
+
+def _list_page(rows: list[list[InlineKeyboardButton]], page: int, route: str) -> list[list[InlineKeyboardButton]]:
+    last = max(0, (len(rows) - 1) // PAGE)
+    page = min(last, max(0, page))
+    nav = []
+    if page:
+        nav.append(_btn("‹ Previous", f"{route}:{page - 1}"))
+    if page < last:
+        nav.append(_btn("Next ›", f"{route}:{page + 1}"))
+    return rows[page * PAGE:(page + 1) * PAGE] + ([nav] if nav else [])
+
+
+def groups_kb(groups: list[tuple[Chat, bool]], page: int = 0) -> InlineKeyboardMarkup:
+    rows = [[_btn(("🔕 " if muted else "🔔 ") + (c.title or str(c.chat_id))[:40], f"me:{'unmute' if muted else 'quiet'}:{c.chat_id}")]
             for c, muted in groups]
-    return InlineKeyboardMarkup(inline_keyboard=rows or [[_btn("↻ Refresh", "me:groups")]])
+    return InlineKeyboardMarkup(inline_keyboard=[*(_list_page(rows, page, "me:groups") or [[_btn("↻ Refresh", "me:groups")]]),
+                                                [_btn("🌐 Help Home", "help:home")]])
 
 
 # --- owner ---------------------------------------------------------------------------------------
 
 CHAT_TOGGLES = [("enabled", "Translation"), ("text", "Text"), ("captions", "Captions"), ("images", "Images (OCR)"),
                 ("stickers", "Stickers"), ("animated", "Animated/video stickers"), ("gifs", "GIFs"),
-                ("videos", "Videos (speech + text, ≤1 min)"), ("voice", "Voice messages (≤1 min)"),
+                ("videos", "Videos (speech + text, ≤{limit})"), ("voice", "Voice messages (≤{limit})"),
                 ("show_sender", "Show sender name"),
                 ("context", "Conversation context"), ("show_original", "Quote original"),
                 ("translate_bots", "Translate other bots")]
 
 
-def chats_kb(chats: list[Chat]) -> InlineKeyboardMarkup:
+def chats_kb(chats: list[Chat], page: int = 0) -> InlineKeyboardMarkup:
     rows = [[_btn(("🟢 " if c.enabled and c.bot_is_admin else "🟡 " if c.enabled else "⚪ ")
                   + (c.title or str(c.chat_id))[:40], f"own:chat:{c.chat_id}")] for c in chats]
-    return InlineKeyboardMarkup(inline_keyboard=rows or [[_btn("↻ Refresh", "own:chats")]])
+    return InlineKeyboardMarkup(inline_keyboard=_list_page(rows, page, "own:chats") or [[_btn("↻ Refresh", "own:chats")]])
 
 
-def chat_settings_kb(chat: Chat) -> InlineKeyboardMarkup:
+def _duration(seconds: float) -> str:
+    return f"{int(seconds) // 60} min" if seconds >= 60 and int(seconds) % 60 == 0 else f"{int(seconds)} s"
+
+
+def chat_settings_kb(chat: Chat, max_media_seconds: float = 60) -> InlineKeyboardMarkup:
     rows = []
-    for key, label in CHAT_TOGGLES:
+    for key, template in CHAT_TOGGLES:
+        label = template.format(limit=_duration(max_media_seconds))
         on = chat.enabled if key == "enabled" else bool(chat.settings.get(key, DEFAULT_CHAT_SETTINGS.get(key)))
         rows.append([_btn(("✅ " if on else "⬜ ") + label, f"own:tog:{chat.chat_id}:{key}")])
     rows.append([_btn("🔍 Re-check setup", f"own:check:{chat.chat_id}"), _btn("‹ Back", "own:chats")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def recipients_kb(users: list[User]) -> InlineKeyboardMarkup:
-    rows = [[_btn(f"❌ {html.escape(u.first_name or '')[:24]} ({u.user_id}) · {lang_name(u.effective_lang or 'en')}",
+def recipients_kb(users: list[User], page: int = 0) -> InlineKeyboardMarkup:
+    rows = [[_btn(f"❌ {(u.first_name or '')[:24]} ({u.user_id}) · {lang_name(u.effective_lang or 'en')}",
                   f"own:revoke:{u.user_id}")] for u in users]
-    return InlineKeyboardMarkup(inline_keyboard=rows or [[_btn("↻ Refresh", "own:recipients")]])
+    return InlineKeyboardMarkup(inline_keyboard=_list_page(rows, page, "own:recipients") or [[_btn("↻ Refresh", "own:recipients")]])
