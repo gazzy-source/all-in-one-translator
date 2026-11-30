@@ -38,9 +38,9 @@ class Settings(BaseSettings):
     gemini_fallback_model: str | None = Field("gemini-3.5-flash-lite", alias="GEMINI_FALLBACK_MODEL")
     # Text-only reserve on the same free key with its own quota, used only after both models above run out.
     gemini_reserve_model: str | None = Field(None, alias="GEMINI_RESERVE_MODEL")
-    # One Gemini request for all reader languages of a group message (instead of one per language). Off until
-    # a live batched-vs-single comparison shows no quality loss (PLAN.md).
-    gemini_batch_targets: bool = Field(False, alias="GEMINI_BATCH_TARGETS")
+    # One Gemini request for all reader languages of a group message instead of one per language. Live A/B
+    # (2026-11-30, 72 pairs): 53 -> 12 Gemini requests, no pair worse on any check (PLAN.md). false = old path.
+    gemini_batch_targets: bool = Field(True, alias="GEMINI_BATCH_TARGETS")
     gemini_fast_thinking: str = Field("MINIMAL", alias="GEMINI_FAST_THINKING")
     gemini_quality_thinking: str = Field("LOW", alias="GEMINI_QUALITY_THINKING")
     gemini_vision_model: str = Field("gemini-3.5-flash-lite", alias="GEMINI_VISION_MODEL")

@@ -362,11 +362,21 @@ languages now makes one multi-target Gemini request (`Orchestrator.prefetch`, `G
 for the targets whose normal first route is Gemini. Each answer passes the same validation before it is
 cached; anything else is translated by the existing per-language path, so routing and fallbacks are unchanged.
 Tests verify one request for two readers in a simulated group. The feature is behind `GEMINI_BATCH_TARGETS`
-(default off). A target whose shared source label equals its own language is not cached, so a code-switched
+(default on after the live comparison below; `false` restores one request per language). A target whose shared source label equals its own language is not cached, so a code-switched
 message cannot silence that reader. To enable it, run `python -m benchmarks.bench_language_matrix` and the same
 command with `--batched` after the Gemini quota resets; switch the default only if right language, native
 script, entity checks and a meaning read of the outputs match the unbatched run. Owners are now told once when Gemini's daily or DeepL's monthly free quota
 is 90% used and again when it runs out (`quota_watch.py`); previously translations stopped silently.
+
+Live batching comparison (same day, production model gemini-3.1-flash-lite, `DETECTOR_WORDLIST=small`,
+`--pause 4`, 12 messages × 6 targets; `language-matrix-20261130-151153.json` vs
+`language-matrix-batched-20261130-151705.json`): Gemini requests 53 → 12; right language 100% / 100%; native
+script 97.7% / 97.7% (the same en→ja output with a URL in both); entity violations 0 / 0; p50 4.96 s → 4.39 s;
+0 of 72 pairs worse on any automatic check. All 25 differing pairs were read: 8 are DeepL run-to-run variation
+(DeepL is not batched); the Gemini pairs keep meaning and tone. The unbatched run's fallback model produced a
+stutter (“¿cu cuál es el plan…”); batching sent 6 instead of 12 requests to that fallback because fewer
+requests hit the per-minute cap. Two batched outputs were slightly less slangy (“почему ты” for “pq vc”).
+Default switched on.
 
 An offline last-resort translator was evaluated and rejected. Argos Translate models run directly with
 CTranslate2/SentencePiece (avoiding the `argostranslate` package, which pulls in stanza/torch and spaCy). On the

@@ -127,7 +127,7 @@ Group command menus are registered only per member, with ephemeral commands; bro
 are removed during registration. The output guard rejects broad/default command registration and
 non-ephemeral per-member commands. Approval invalidates membership rather than trusting an old reply.
 
-With `GEMINI_BATCH_TARGETS` (off by default), group text with two or more reader languages makes one
+With `GEMINI_BATCH_TARGETS` (on by default), group text with two or more reader languages makes one
 multi-target Gemini request for the targets whose first route is Gemini (`Orchestrator.prefetch`). Each target's answer is validated separately and cached under the same
 key the per-language path uses; failures and rejected targets fall through to normal per-language translation.
 A watchdog notifies owners once per quota period when free Gemini or DeepL quota is nearly or fully used.

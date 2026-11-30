@@ -1160,14 +1160,16 @@ async def test_write_in_language_can_return_to_automatic(h: Harness) -> None:
     assert h.tg.public_group_output() == []
 
 
-async def test_batching_is_off_by_default(h: Harness) -> None:
+async def test_batching_can_be_switched_off(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(h.app.s, "gemini_batch_targets", False)
     await h.send(group_message("Que locura jajaja 😂", sender=SPANISH_SPEAKER))
     await h.idle()
     assert h.tg.ephemeral_to(OWNER) and h.tg.ephemeral_to(HINDI) and h.gemini.multi_calls == 0
+    assert len(h.gemini.jobs) == 2  # one request per language, as before
 
 
-async def test_two_reader_languages_cost_one_gemini_request(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(h.app.s, "gemini_batch_targets", True)
+async def test_two_reader_languages_cost_one_gemini_request(h: Harness) -> None:
+    assert h.app.s.gemini_batch_targets  # on by default
     await h.send(group_message("Que locura jajaja 😂", sender=SPANISH_SPEAKER))
     await h.idle()
     assert h.tg.ephemeral_to(OWNER) and h.tg.ephemeral_to(HINDI)

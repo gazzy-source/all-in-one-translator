@@ -16,9 +16,9 @@
   languages, cache lifetimes and what `/forgetme` removes; `/terms` reflects a disabled paywall; owner
   notices and media-length labels follow configuration; recipient names are no longer HTML-escaped in buttons.
 
-* Optional `GEMINI_BATCH_TARGETS` (off by default): group text for several reader languages uses one Gemini
-  request instead of one per language, stretching the free daily quota in mixed groups. Each language's answer
-  is validated on its own. It stays off until `bench_language_matrix.py --batched` shows no quality loss.
+* `GEMINI_BATCH_TARGETS` (on by default): group text for several reader languages uses one Gemini request
+  instead of one per language. Live comparison on 72 message/language pairs: 53 → 12 Gemini requests, no pair
+  worse on any check. Each language's answer is validated on its own; `false` restores the old path.
 
 * Owners are told once when Gemini's daily or DeepL's monthly free quota is 90% used and when it runs out.
 
