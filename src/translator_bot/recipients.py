@@ -101,12 +101,17 @@ class RecipientResolver:
     async def has_group_access(self, user_id: int) -> bool:
         """Reader somewhere: globally approved, or approved by the admins of at least one group (for the
         group-related private commands only: /groups, /pause, help display)."""
-        if await self.is_approved(user_id) or await self.storage.is_chat_approved(user_id):
+        if await self.is_approved(user_id):
             return True
+        if not await self.storage.is_chat_approved(user_id) and not await self.storage.seen_anywhere(user_id):
+            return False
+        # Group access is current access: an enabled group the bot is still in, and the person is still a member.
         for chat in await self.storage.active_chats():
-            if chat.enabled and chat.settings.get("everyone"):
-                seen = await self.storage.seen_in(user_id, chat.chat_id)
-                if seen and await self.membership.is_member(chat.chat_id, user_id):
+            if not chat.enabled:
+                continue
+            if (await self.storage.is_chat_approved(user_id, chat.chat_id)
+                    or (chat.settings.get("everyone") and await self.storage.seen_in(user_id, chat.chat_id))):
+                if await self.membership.is_member(chat.chat_id, user_id):
                     return True
         return False
 

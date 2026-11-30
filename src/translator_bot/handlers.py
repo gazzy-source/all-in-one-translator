@@ -95,7 +95,7 @@ OWNER_GROUP_COMMANDS.insert(0, MEMBER_GROUP_COMMANDS[0])
 ADMIN_GROUP_COMMANDS = [
     BotCommand(command="approve", description="Reply to a member: translations for them in this group",
                is_ephemeral=True),
-    BotCommand(command="revoke", description="Reply to a member: stop their translations here", is_ephemeral=True),
+    BotCommand(command="revoke", description="Reply to a member: remove their approval here", is_ephemeral=True),
     BotCommand(command="approveall", description="Group owner: translations for everyone", is_ephemeral=True),
     BotCommand(command="revokeall", description="Back to approving members one by one", is_ephemeral=True),
     BotCommand(command="glossary", description="term = rendering (names, in-jokes) | -term", is_ephemeral=True),
@@ -219,7 +219,14 @@ def _group_router(app: App) -> Router:
             log.warning("setup check failed", extra={"chat_id": chat_id})
             return
         chat = await app.storage.get_chat(chat_id)
-        state = "enabled" if chat and chat.enabled else "added by a non-owner — DISABLED until you enable it in /chats"
+        if chat and chat.enabled:
+            state = "enabled"
+        elif existing is None and app.s.enable_new_groups == "owner_added":
+            state = "added by a non-owner — DISABLED until you enable it in /chats"
+        elif existing is None:
+            state = "DISABLED (ENABLE_NEW_GROUPS=none) until you enable it in /chats"
+        else:
+            state = "DISABLED in /chats"
         who = html.escape(ev.from_user.full_name) if ev.from_user else "someone"
         await app.notify_owners(f"{report.render()}\n\nAdded/updated by {who}. Translation: {state}.")
         if ev.from_user is not None and not ev.from_user.is_bot and chat is not None and chat.enabled:
@@ -308,6 +315,16 @@ def _group_router(app: App) -> Router:
             if cmd == "approve":
                 verb = ("approved ✅ — they now get translations, only they see them" if is_owner
                         else "approved ✅ for this group — they now get translations, only they see them")
+            elif await app.resolver.is_approved_in(msg.chat.id, member.id, require_seen=True):
+                # Readers are the union of every approval: say what still applies instead of "revoked".
+                user = await app.storage.get_user(member.id)
+                if app.resolver.is_owner(member.id):
+                    why = "they are a bot owner"
+                elif user and user.approved:
+                    why = "a bot owner approved them for every group; only a bot owner can revoke that"
+                else:
+                    why = "everyone seen in this group is approved (/approveall); use /revokeall to approve one by one"
+                verb = f"removed from this group's approvals, but still receives translations here: {why}"
             else:
                 verb = "revoked ❌" if is_owner else "revoked ❌ for this group"
             await ephemeral_reply(bot, msg, f"{html.escape(member.full_name)} ({member.id}) {verb}.")

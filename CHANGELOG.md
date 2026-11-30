@@ -6,6 +6,10 @@
   Fixed readings apply only when the subject is a person: replies to "when does it arrive?" and chats about an
   order or with a gender cue (including colloquial kinship words) go to contextual translation.
 
+* `/revoke` says when the member still receives translations through bot-owner approval or `/approveall`,
+  instead of reporting a revocation that has no effect. Private group controls require a current approval in
+  an enabled group the person still belongs to.
+
 * A reader can recover translations and corrections held back by Telegram send limits in private `/recent`.
 
 * Mixed Persian/English chat and corroborated Finglish forms keep a Persian source hint. Fully recognized

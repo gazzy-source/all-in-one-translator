@@ -116,10 +116,13 @@ confirmed live (see `PLAN.md` → live verification).
 
 Personal controls use explicit pause/resume callback actions, so repeated clicks on old keyboards do not
 reverse the intended setting. Private Help stores its navigation path in callback data. Settings accept group-approved readers, including
-seen members in approve-all groups. Private translation and inline authorization use their respective access policies.
+seen members in approve-all groups, while that group is enabled, the bot is still in it and the reader is a current
+member. Private translation and inline authorization use their respective access policies.
 
 `/approveall` requires a fresh Telegram group-owner (`creator`) check without a bot-owner override.
 Other administrators can still approve individuals and disable approve-all with `/revokeall`.
+Readers are the union of all approvals, so a group admin's `/revoke` removes only that group's approval;
+the reply says when bot-owner approval or approve-all still applies.
 Group command menus are registered only per member, with ephemeral commands; broad group/admin scopes
 are removed during registration. The output guard rejects broad/default command registration and
 non-ephemeral per-member commands. Approval invalidates membership rather than trusting an old reply.

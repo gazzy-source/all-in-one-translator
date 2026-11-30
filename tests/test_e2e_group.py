@@ -541,6 +541,21 @@ async def test_group_admin_approves_members_for_their_group(tmp_path: Path, dete
         # an ordinary member can't approve anyone
         await hh.send(_cmd("/approve", SPANISH_SPEAKER, reply_to=group_message("x", sender=OWNER)))
         assert not await app.storage.is_chat_approved(OWNER, GROUP_ID)
+        # a group admin cannot undo a bot owner's approval, and must not be told they did
+        await hh.send(_cmd("/approve", OWNER, reply_to=group_message("x", sender=SPANISH_SPEAKER)))
+        await hh.send(_cmd("/revoke", ADMIN, reply_to=group_message("x", sender=SPANISH_SPEAKER)))
+        assert await app.resolver.is_approved_in(GROUP_ID, SPANISH_SPEAKER)
+        reply = tg.ephemeral_to(ADMIN)[-1].params["text"]
+        assert "still receives" in reply and "bot owner" in reply and "revoked ❌" not in reply
+        # private group controls follow current access: the person left, or the bot left the group
+        tg.members[GROUP_ID].discard(OUTSIDER)
+        app.membership.invalidate(GROUP_ID, OUTSIDER)
+        assert not await app.resolver.has_group_access(OUTSIDER)
+        tg.members[GROUP_ID].add(OUTSIDER)
+        app.membership.invalidate(GROUP_ID, OUTSIDER)
+        assert await app.resolver.has_group_access(OUTSIDER)
+        await app.storage.upsert_chat(GROUP_ID, active=False)
+        assert not await app.resolver.has_group_access(OUTSIDER)
         assert tg.public_group_output() == []
     finally:
         await app.stop()
@@ -582,6 +597,9 @@ async def test_group_admin_approveall_translates_for_everyone_there(tmp_path: Pa
         await hh.idle()
         assert len(tg.ephemeral_to(OUTSIDER)) == 1 and len(tg.ephemeral_to(JOINER)) == 1  # writer + joiner
         assert await app.resolver.is_approved_in(GROUP_ID, SPANISH_SPEAKER)  # /tr works for everyone here
+        await hh.send(_cmd("/revoke", ADMIN, reply_to=group_message("x", sender=OUTSIDER)))
+        reply = tg.ephemeral_to(ADMIN)[-1].params["text"]
+        assert "still receives" in reply and "/revokeall" in reply
         assert tg.public_group_output() == []
         await hh.send(_cmd("/revokeall", ADMIN))
         assert not await app.resolver.everyone_mode(GROUP_ID)
