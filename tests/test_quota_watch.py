@@ -37,3 +37,13 @@ def test_gemini_out_notice_does_not_promise_deepl_when_absent() -> None:
     assert "DeepL still handles" not in QuotaWatch().pending(gemini(0, 1000), None)[0]
     d = SimpleNamespace(char_count=0, local_chars=0, char_limit=1_000_000)
     assert "DeepL still handles" in QuotaWatch().pending(gemini(0, 1000), d)[0]
+
+
+def test_empty_optional_model_settings_mean_not_configured(tmp_path: object) -> None:
+    from pathlib import Path
+
+    from tests.test_e2e_group import make_settings
+
+    s = make_settings(Path(str(tmp_path)), GEMINI_RESERVE_MODEL="", GEMINI_FALLBACK_MODEL=" ")
+    assert s.gemini_reserve_model is None and s.gemini_fallback_model is None
+    assert make_settings(Path(str(tmp_path)), GEMINI_RESERVE_MODEL="m").gemini_reserve_model == "m"

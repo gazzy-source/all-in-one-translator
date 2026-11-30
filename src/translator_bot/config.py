@@ -136,6 +136,12 @@ class Settings(BaseSettings):
             return [v]
         return v
 
+    @field_validator("gemini_fallback_model", "gemini_reserve_model", mode="before")
+    @classmethod
+    def _empty_is_unset(cls, v: object) -> object:
+        """`GEMINI_RESERVE_MODEL=` in .env means "not configured", exactly like leaving the line out."""
+        return None if isinstance(v, str) and not v.strip() else v
+
     @field_validator("default_target_lang")
     @classmethod
     def _lang(cls, v: str) -> str:
