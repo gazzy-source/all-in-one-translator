@@ -1202,3 +1202,16 @@ async def test_member_not_found_is_a_cached_non_member(h: Harness, monkeypatch: 
     monkeypatch.setattr(h.app.bot, "get_chat_member", outage)
     assert not await h.app.membership.is_member(GROUP_ID, 999_002)  # other errors still fail closed and warn
     assert "membership check failed" in caplog.text
+
+
+async def test_owner_status_is_a_readable_report_and_private_only(h: Harness) -> None:
+    await h.send(group_message("Que locura jajaja 😂", sender=SPANISH_SPEAKER))
+    await h.idle()
+    await h.send(dm(OWNER, "/status"))
+    text = h.tg.dms_to(OWNER)[-1].params["text"]
+    assert "📊 <b>Bot status</b>" in text and "Nothing was posted publicly" in text
+    assert "private translations delivered" in text and "Counts are since the last restart" in text
+    before = len(h.tg.dms_to(OUTSIDER))
+    await h.send(dm(OUTSIDER, "/status"))
+    assert all("Bot status" not in c.params.get("text", "") for c in h.tg.dms_to(OUTSIDER)[before:])
+    assert not h.tg.public_group_output()
