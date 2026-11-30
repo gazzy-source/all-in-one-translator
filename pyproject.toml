@@ -6,7 +6,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "MIT" }
 dependencies = [
-    "aiogram==3.33.0",          # Bot API 10.4 (ephemeral messages)
+    "aiogram==3.34.0",          # Bot API 10.4 (ephemeral messages)
     "aiosqlite==0.22.1",
     "pydantic-settings==2.16.3",
     "httpx==0.28.1",
