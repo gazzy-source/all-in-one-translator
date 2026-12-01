@@ -9,6 +9,7 @@ from aiogram.exceptions import TelegramRetryAfter
 from aiogram.methods import SendMessage
 
 from translator_bot.delivery import DeliveryError, TelegramTransport
+from translator_bot.resilience import KeyedLimiter
 
 
 async def test_busy_group_can_deliver_to_55_independent_readers() -> None:
@@ -33,6 +34,24 @@ async def test_reader_rejection_does_not_spend_another_readers_slot() -> None:
     with pytest.raises(DeliveryError, match="chat send limit"):
         await transport._limit(-1, 12)
     await transport._limit(-2, 10)
+
+
+async def test_send_that_times_out_behind_a_group_budget_is_reported_as_the_group_limit() -> None:
+    # Owner digests must name the real bottleneck: a send held by a busy group's budget that then runs out of
+    # time waiting for its turn was stopped by the group's limit, not the bot-wide pace.
+    transport = TelegramTransport(AsyncMock())
+    transport.max_wait_s = 0.5
+    transport._per_chat = KeyedLimiter(1, 0.2)
+    await transport._limit(-1, 10)
+    waiter = asyncio.create_task(transport._limit(-1, 11))
+    await asyncio.sleep(0.05)  # the waiter now sleeps on the group budget
+    async with transport._turn:  # ...and then cannot get a turn before its time is up
+        with pytest.raises(DeliveryError, match="chat send limit"):
+            await waiter
+    transport._per_chat = KeyedLimiter(100, 60.0)
+    transport._next_send = time.monotonic() + 5  # only the bot-wide pace is in the way
+    with pytest.raises(DeliveryError, match="global send limit"):
+        await transport._limit(-2, 12)
 
 
 async def test_telegram_backoff_applies_to_other_private_deliveries() -> None:

@@ -58,6 +58,8 @@ class Transport(Protocol):
 class TelegramTransport:
     """Pace private deliveries globally, with separate aggregate and per-reader ephemeral budgets."""
 
+    max_wait_s = 20.0  # a send still waiting for its budget after this fails (the reader can use /recent)
+
     def __init__(self, bot: Bot, *, global_per_s: int = 25, chat_per_min: int = 360,
                  reader_per_min: int = 60) -> None:
         self.bot = bot
@@ -69,9 +71,12 @@ class TelegramTransport:
         self._per_reader = KeyedLimiter(reader_per_min, 60.0)
 
     async def _limit(self, chat_id: int | None = None, user_id: int | None = None) -> None:
-        deadline = time.monotonic() + 20.0
+        deadline = time.monotonic() + self.max_wait_s
+        # What last made this send wait. A send held by a busy group's budget can run out of time while queued
+        # for the next turn; that is still the group's limit, not the bot-wide pace.
+        blocked_by = "global send limit"
         try:
-            async with asyncio.timeout(20.0):
+            async with asyncio.timeout(self.max_wait_s):
                 while True:
                     async with self._turn:
                         spacing = self._next_send - time.monotonic()
@@ -95,10 +100,11 @@ class TelegramTransport:
                             return
                     if now + wait >= deadline:
                         raise DeliveryError(reason)
+                    blocked_by = reason
                     # A busy reader or group must not hold the global sending turn.
                     await asyncio.sleep(wait + 0.001)
         except TimeoutError:
-            raise DeliveryError("global send limit") from None
+            raise DeliveryError(blocked_by) from None
 
     def _failure(self, exc: TelegramAPIError) -> DeliveryError:
         if isinstance(exc, TelegramRetryAfter):

@@ -95,15 +95,16 @@ def digest_text(counts: Mapping[tuple[int, str], int], titles: Mapping[int, str]
 CPU_BUSY, MEMORY_BUSY = 50.0, 10.0  # % of the last minute spent waiting for CPU / fully stalled on memory
 
 
-def host_pressure(pressure: Path = Path("/proc/pressure")) -> dict[str, float]:
-    """Linux PSI over the last minute: {"cpu": % waiting for CPU, "memory": % fully stalled}. Empty off Linux."""
+def host_pressure(pressure: Path = Path("/proc/pressure"), window: str = "avg60") -> dict[str, float]:
+    """Linux PSI averaged over `window` (avg10/avg60/avg300): {"cpu": % waiting for CPU, "memory": % fully
+    stalled}. Empty off Linux."""
     out: dict[str, float] = {}
     for resource, kind in (("cpu", "some"), ("memory", "full")):
         try:
             for line in (pressure / resource).read_text(encoding="ascii").splitlines():
                 if line.startswith(kind + " "):
                     fields = dict(field.split("=", 1) for field in line.split()[1:])
-                    out[resource] = float(fields["avg60"])
+                    out[resource] = float(fields[window])
         except (OSError, KeyError, ValueError):
             continue
     return out
@@ -113,10 +114,10 @@ def is_busy(p: Mapping[str, float]) -> bool:
     return p.get("cpu", 0.0) >= CPU_BUSY or p.get("memory", 0.0) >= MEMORY_BUSY
 
 
-def load_notice(p: Mapping[str, float], dropped: int) -> str:
+def load_notice(p: Mapping[str, float], dropped: int, span: str = "the last 5 minutes") -> str:
     parts = []
     if "cpu" in p:
-        parts.append(f"tasks waited for the CPU {p['cpu']:.0f}% of the last minute")
+        parts.append(f"tasks waited for the CPU {p['cpu']:.0f}% of {span}")
     if "memory" in p:
         parts.append(f"memory stalls {p['memory']:.0f}%")
     what = "; ".join(parts) or "the server reported sustained load"

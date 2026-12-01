@@ -85,12 +85,15 @@ def test_digest_groups_by_chat_names_reasons_and_points_to_recent() -> None:
 def test_load_notice_says_what_and_whether_anything_was_lost(tmp_path: Path) -> None:
     calm = load_notice({"cpu": 63.0, "memory": 2.0}, 0)
     valid_html(calm)
-    assert "sustained load" in calm and "CPU 63%" in calm and "Nothing was dropped" in calm
+    assert "sustained load" in calm and "CPU 63% of the last 5 minutes" in calm and "Nothing was dropped" in calm
     assert "3 translation requests could not be queued" in load_notice({}, 3)
     (tmp_path / "cpu").write_text("some avg10=70.00 avg60=55.00 avg300=1.00 total=1\n", encoding="ascii")
-    (tmp_path / "memory").write_text("full avg10=0.00 avg60=2.00 avg300=0.00 total=1\n", encoding="ascii")
+    (tmp_path / "memory").write_text("full avg10=0.00 avg60=12.00 avg300=6.00 total=1\n", encoding="ascii")
     p = host_pressure(tmp_path)
-    assert p == {"cpu": 55.0, "memory": 2.0} and is_busy(p)
+    assert p == {"cpu": 55.0, "memory": 12.0} and is_busy(p)
+    # Owner notices use the 5-minute average: a one-minute memory spike alone is not "sustained load".
+    sustained = host_pressure(tmp_path, window="avg300")
+    assert sustained == {"cpu": 1.0, "memory": 6.0} and not is_busy(sustained)
     assert host_pressure(tmp_path / "missing") == {}
 
 
