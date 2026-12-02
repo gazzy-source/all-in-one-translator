@@ -1245,7 +1245,7 @@ def _callback_router(app: App) -> Router:
         prefix, _, rest = data.partition(":")
         if prefix == "help":
             await _answer_callback(cb)
-            await _send_help(app, msg, uid, path="group/members" if rest == "read" else rest, edit=True)
+            await _send_help(app, msg, uid, path="group" if rest == "read" else rest, edit=True)
             return
         personal = prefix in {"lang", "ilang", "me", "also", "home", "recent"}
         controls_ok = personal and await app.resolver.has_group_access(uid)

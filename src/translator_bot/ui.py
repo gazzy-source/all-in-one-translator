@@ -73,17 +73,20 @@ MEDIA_TYPES = "text, stickers, GIFs, photos, videos and voice notes"
 
 def home(user: User, default_lang: str, *, approved: bool, private_ok: bool) -> tuple[str, InlineKeyboardMarkup]:
     lang = user.effective_lang or default_lang
-    lines = [f"<b>Your translator</b> · {html.escape(lang_name(lang))}"]
-    if private_ok:
-        lines.append("To translate, send or forward a message here.")
+    how = "chosen by you" if user.lang else "automatic"
+    lines = [f"<b>Your translator</b> · {html.escape(lang_name(lang))} ({how})"]
     if approved:
-        lines.append("Automatic group translations are paused." if user.paused else
-                     "Group translations appear beside the conversation.")
+        lines.append("⏸ Your group translations are paused." if user.paused else
+                     "In your groups, messages in other languages get a translation under them that only you see.")
     else:
-        lines.append("For group translations, ask a group admin to reply /approve to your message.")
-    rows = [[_btn("Recent translations", "recent:menu:0")]] if approved else []
-    rows += [[_btn("Change language", "lang:menu"), _btn("Settings", "me:show")],
-             [_btn("Help", "help:home")]]
+        lines.append("For group translations, ask a group admin to reply /approve to one of your messages there.")
+    if private_ok:
+        lines.append("To translate something here, just send or forward it.")
+    rows = [[_btn("▶️ Resume translations", "me:resume")]] if approved and user.paused else []
+    rows += [[_btn("🌐 Change language", "lang:menu"), _btn("⚙️ Settings", "me:show")]]
+    if approved:
+        rows.append([_btn("🕘 Recent translations", "recent:menu:0")])
+    rows.append([_btn("❓ Help", "help:home")])
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
 
 

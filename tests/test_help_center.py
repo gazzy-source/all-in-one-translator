@@ -1,4 +1,4 @@
-﻿"""Exercise every reachable Help screen using the same keyboard data Telegram sends back."""
+"""Exercise every reachable Help screen using the same keyboard data Telegram sends back."""
 
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -40,21 +40,45 @@ def test_help_tree(tmp_path: Path, group: bool, private: bool, owner: bool, enab
         if not private and not group:
             assert all(d.startswith("help:") for d in data)
     assert ("admin" in seen) == owner
-    assert ("more/plans" in seen) == (enabled and private)
-    assert {"private/media", "group/members", "group/setup", "write/inline", "issues/missing", "more/privacy"} <= seen
+    assert ("plans" in seen) == (enabled and private)
+    assert {"group", "group/write", "issues/missing", "issues/delay", "issues/wrong", "setup", "privacy",
+            "commands"} <= seen
+    # nobody is walked through private-chat pages they can't use (they would only say "not available")
+    assert ("private" in seen) == private and ("private/media" in seen) == (private and enabled)
+    assert ("group/write/inline" in seen) == private  # this reader has inline access exactly when private
 
 
 @pytest.mark.parametrize(("free", "life", "buy"), [(True, False, False), (False, True, False), (False, False, True)])
 def test_plan_entitlements(tmp_path: Path, free: bool, life: bool, buy: bool) -> None:
     reader = help_center.Reader(User(1, private_used=2, private_credit=3, free_pass=free, lifetime=life),
                                 False, True, False, False, "bot")
-    text, kb = help_center.render("more/plans", reader, make_settings(tmp_path),
+    text, kb = help_center.render("plans", reader, make_settings(tmp_path),
                                   billing.Plan(free=7, pack_size=9, pack_price=11))
     assert ("pay:pack" in str(kb)) == buy
     if buy:
         assert "<b>8</b>" in text and "11 ⭐" in text
     else:
         assert "unlimited" in text
+
+
+def test_old_help_buttons_still_open_the_closest_page(tmp_path: Path) -> None:
+    reader = help_center.Reader(User(10), True, False, False, False, "bot")
+    s, plan = make_settings(tmp_path), billing.Plan(enabled=False)
+    for old, new in (("start", "home"), ("more", "home"), ("members", "group"), ("read", "group")):
+        assert help_center.valid_path(old)
+        assert help_center.render(old, reader, s, plan)[0] == help_center.render(new, reader, s, plan)[0]
+    for old, new in (("start/private", "private"), ("more/privacy", "privacy"), ("start/group/members", "group"),
+                     ("issues/missing", "issues/missing")):
+        assert help_center.render(old, reader, s, plan)[0] == help_center.render(new, reader, s, plan)[0]
+
+
+def test_group_reader_home_shows_status_and_actions_first(tmp_path: Path) -> None:
+    reader = help_center.Reader(User(10, paused=True), True, False, False, False, "bot")
+    text, kb = help_center.render("home", reader, make_settings(tmp_path), billing.Plan(enabled=False))
+    data = [b.callback_data or "" for row in kb.inline_keyboard for b in row]
+    assert "(automatic)" in text and "paused" in text
+    assert data[:3] == ["me:resume~home", "lang:menu~home", "recent:menu:0~home"]
+    assert "help:private" not in data  # group-only reader: no private-chat pages
 
 
 def test_linux_pressure(tmp_path: Path) -> None:

@@ -200,8 +200,11 @@ published image on GHCR, health checks with self-healing restarts, online backup
 
 ### Personal controls and help
 
-Open `/help` privately for Getting Started, Private Translation, Group Translation, Write & Reply,
-Language & Settings, Troubleshooting, and More Help. Each guide opens in place and remembers its parent.
+Open `/help` privately. The first screen shows your reading language and whether group translations are on,
+with one-tap **Change my language** and **Recent translations**. Topics: How It Works (reading, `/tr`, writing
+replies, pause and mute), Something's Wrong (no translations, late or missing ones, wrong language, media),
+Language & Settings, Add to Your Group, Privacy, and Commands. Pages for private-chat translation, plans and
+owner tools appear only to people who can use them. Each guide opens in place and remembers its parent.
 Private help is available before approval. Personal controls, eligible groups, owner tools and Stars offers
 reflect current access. Group translations never consume a private allowance. Pausing affects automatic
 translations for your account. A one-off group `/tr` still works.
