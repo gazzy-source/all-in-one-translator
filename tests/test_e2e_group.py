@@ -349,10 +349,12 @@ async def test_help_is_short_and_role_aware(h: Harness) -> None:
     await h.send(dm(OWNER, "/help", mid=6))
     outsider, owner = h.tg.dms_to(OUTSIDER)[0].params["text"], h.tg.dms_to(OWNER)[0].params["text"]
     assert "Translation Help Center" in outsider and "/status" not in outsider
-    assert "What would you like help with?" in owner and len(owner) < 250
+    assert "What do you need?" in owner and len(owner) < 250
     kb = h.tg.dms_to(OWNER)[0].params["reply_markup"]["inline_keyboard"]
     assert {b["callback_data"] for row in kb for b in row} == {
-        "help:start", "help:private", "help:group", "help:write", "help:prefs", "help:issues", "help:more", "help:admin"}
+        "lang:menu~home", "recent:menu:0~home", "help:group", "help:private", "help:issues", "help:prefs",
+        "help:setup", "help:privacy", "help:commands", "help:plans", "help:admin"}
+    assert "help:admin" not in str(h.tg.dms_to(OUTSIDER)[0].params["reply_markup"])
     okb = h.tg.dms_to(OUTSIDER)[0].params["reply_markup"]["inline_keyboard"]
     assert "me:mygroups" not in {b["callback_data"] for row in okb for b in row}  # not approved: no groups
 
@@ -1070,7 +1072,7 @@ async def test_restricted_help_is_read_only_and_revalidates_callbacks(h: Harness
     assert await h.app.storage.get_user(OUTSIDER) is None
     assert not any(c.method == "SendInvoice" for c in h.tg.calls)
     edits = [c.params["text"] for c in h.tg.calls if c.method == "EditMessageText"]
-    assert "requires approval" in edits[0] and all("Manage Groups &amp;" not in t and "/revoke" not in t for t in edits)
+    assert "needs approval" in edits[0] and all("Manage Groups &amp;" not in t and "/revoke" not in t for t in edits)
     assert not h.tg.public_group_output()
 
 

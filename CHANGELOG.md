@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+* Help reorganised around what readers come to do. The first screen shows your reading language and whether
+  group translations are on, with one-tap Change my language and Recent translations. Each topic appears
+  once: How It Works, Something's Wrong (a checklist of what a reader can fix, admin checks separate),
+  Language & Settings, Add to Your Group, Privacy, Commands. Group-only readers (most users) no longer get
+  pages that only say private translation isn't available. Buttons from the old layout still open the
+  closest page. `/start` shows whether your language is automatic and offers Resume when paused.
+
 * The one-time language note in group translations is a one-tap link to the bot's private settings.
   It used to say "/language", which posts that command to the group when tapped (live: 135 readers got
   the note; 8 of 222 had ever opened the private chat, where /language, /recent and the backup live).
