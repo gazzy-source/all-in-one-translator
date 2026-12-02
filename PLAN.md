@@ -405,3 +405,31 @@ daily-limit help, owner notices by policy, media-length labels, README examples,
 * PDF/document text not implemented.
 * No per-topic target languages (per-person languages instead); per-topic on/off exists in storage but has no UI yet.
 * Load test against real Telegram rate limits for ephemeral messages (undocumented) not done.
+
+### Merged deliveries under a busy group's send budget — 2026-12-02 (local replay)
+
+Production, 24 h to 2026-12-01: 69,074 ephemeral sends, 1,073 (1.5%) failed on the bot's own budgets
+(702 labelled global, 371 chat; the global label was mostly the group budget, fixed in #18), 0 Telegram
+retry_after. Peak group minute: 457 delivery records, 100 readers, 14 messages; up to 12 per reader-minute.
+Telegram documents about 1 msg/s per chat, 20/min per group and about 30/s overall, and no separate ephemeral limit, so the budgets
+(360/group/min, 60/reader/min, 25/s, 20 s wait) are unchanged and remain empirically safe, not documented.
+
+Change: a reader's translations that queue for the same send slot leave as one message (one API call),
+labelled per sender when senders differ; late joiners get a second slot if the shared one fails; edits of
+an original that shares its ephemeral arrive as a new ✏️ message instead of overwriting the others.
+
+`benchmarks/bench_delivery_replay.py` replayed the three worst production windows (anonymised arrival
+seconds and reader counts; real TelegramTransport and Deliverer; 4 delivery workers; 10× time compression,
+150 ms simulated send latency). Five runs per case across two batches:
+
+| Window (production failures) | Before: failed | Merged: failed | API calls before → merged | Slowest delivery |
+|---|---|---|---|---|
+| 0 (124 of 1,577) | 53–92 | 13–23 | ~1,500 → ~1,265 | ~55 s → ~20 s |
+| 1 (97 of 665) | 13–34 | 0 (8 of 9 runs; one stalled run excluded) | ~645 → ~400 | ~48 s → ~14 s |
+| 2 (79 of 943) | 0 | 0 | 943 → ~880 | ~24 s → ~15 s |
+
+Median time to reach the reader in windows 0–1 fell from about 24 s to about 8 s. One early window-1 merged
+run failed 252 with every timing slower (median 29 s), consistent with a host stall at 10× compression;
+nine reruns failed 0, and late joiners now get a second slot so a shared failure cannot cut their wait.
+Full suite: 602 passed, 12 skipped; ruff, mypy, bandit clean.
+

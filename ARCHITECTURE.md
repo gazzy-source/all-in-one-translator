@@ -59,8 +59,16 @@ unfamiliar image's text. Recipients are resolved again after translation to hono
 Consecutive text deliveries may append to the reader's last ephemeral within 20 seconds, only when its last
 original ID exactly matches the preceding message, sender, topic, target language and display preferences.
 Per-reader locks serialize sends/edits. Bubble text stays in a bounded in-memory cache (2,000 entries), with
-expired entries evicted on new sends. Edits invalidate the cached bubble; edits of shared translations use
-the existing fresh-correction path rather than overwriting other originals. No message text enters SQLite.
+expired entries evicted on new sends. Edits invalidate the cached bubble; an edit whose ephemeral also
+holds other originals (`Storage.ephemeral_originals`) is sent as a fresh ✏️ correction instead of
+overwriting them. No message text enters SQLite.
+
+Text deliveries first reserve a send slot (`TelegramTransport.acquire`: the global pace, group and reader
+budgets). Translations for the same reader, chat/topic and language that arrive while that reservation waits
+join it and are sent as one message when it is granted (one API call, sender-labelled when senders differ,
+split only at Telegram's length limit). Without waiting there is nothing to join, so normal traffic is
+unchanged. If the shared reservation fails, translations that joined in the second half of the wait get one
+reservation of their own; the rest fail to `/recent` as before.
 
 | Module | Responsibility |
 |---|---|

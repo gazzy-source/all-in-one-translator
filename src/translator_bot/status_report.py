@@ -220,8 +220,18 @@ def render_status(i: StatusInputs) -> str:
     other = sum(failed.values()) - held
     if t := timing(lat.get("delivery_ms")):
         out.append(f"Time to reach the reader: {t}")
+    if n("delivery.merged"):
+        out.append(f"{n('delivery.merged'):,} translations sent together with another one for the same reader "
+                   "(busy moments: fewer messages, same content)")
     if held:
         out.append(f"⚠️ {held:,} held back by send limits (readers can catch up in /recent)")
+    slowdowns = n("delivery_retry_after") + failed.get("retry_after", 0) + failed.get("telegram cooldown", 0)
+    if slowdowns:
+        out.append(f"⚠️ Telegram asked the bot to slow down {slowdowns:,} times")
+        attention.append("Telegram rate-limited the bot. If this keeps happening, lower EPHEMERAL_PER_CHAT_PER_MIN "
+                         "or GLOBAL_SENDS_PER_S.")
+    elif delivered:
+        out.append("✅ Telegram never asked the bot to slow down")
     if other:
         out.append("❌ " + ", ".join(f"{v:,} × {reason_text(k)[0]}" for k, v in sorted(failed.items())
                                      if not reason_text(k)[1]))
@@ -229,7 +239,8 @@ def render_status(i: StatusInputs) -> str:
         out.append(f"✅ No failed deliveries out of {delivered:,}")
     elif delivered and sum(failed.values()) / (delivered + sum(failed.values())) >= 0.02:
         attention.append(f"{pct(sum(failed.values()), delivered + sum(failed.values()))} of private deliveries "
-                         "failed. A very busy group is hitting Telegram send limits.")
+                         "failed. A very busy group is using up the bot's send budget, which keeps it under "
+                         "Telegram's limits.")
 
     # Speed
     out += ["", "⏱ <b>Speed</b>"]

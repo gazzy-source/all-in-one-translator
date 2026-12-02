@@ -56,6 +56,7 @@ def test_status_with_everything_fine_says_so() -> None:
     text = render_status(StatusInputs(snap, 0, left, MODELS, 3_600, 0, None, (0, 0), {"cpu": 1.0}))
     valid_html(text)
     assert "Gemini: ✅ available" in text and "No failed deliveries out of 3" in text
+    assert "Telegram never asked the bot to slow down" in text
     assert "✅ Nothing needs attention" in text and "Needs attention</b>" not in text
 
 
@@ -68,6 +69,14 @@ def test_status_flags_public_output_overload_and_dropped_requests() -> None:
     assert "2 public message(s) were blocked" in text and "3 × reader blocked the bot" in text
     assert "4 requests skipped because the queue was full" in text and "⚠️ busy" in text
     assert "DeepL has used 95%" in text and text.count("• ") >= 4
+
+def test_status_reports_merging_and_telegram_slowdowns() -> None:
+    snap = {"uptime_s": 60, "counters": {"delivered.ephemeral": 50, "delivery.merged": 12, "delivery_retry_after": 2,
+                                         "delivery_fail.ephemeral.telegram cooldown": 1}, "latency_ms": {}}
+    text = render_status(StatusInputs(snap, 0))
+    valid_html(text)
+    assert "12 translations sent together" in text and "Telegram asked the bot to slow down 3 times" in text
+    assert "lower EPHEMERAL_PER_CHAT_PER_MIN" in text
 
 
 def test_digest_groups_by_chat_names_reasons_and_points_to_recent() -> None:

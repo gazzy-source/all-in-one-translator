@@ -523,6 +523,13 @@ class Storage:
                                     "AND recipient_id=?", (chat_id, ephemeral_id, recipient_id))
         return [int(r["message_id"]) for r in await cur.fetchall()]
 
+    async def ephemeral_originals(self, chat_id: int, recipient_id: int, ephemeral_id: int) -> list[int]:
+        """Original message ids whose translation for this reader lives in this one ephemeral message."""
+        cur = await self.db.execute(
+            "SELECT message_id FROM deliveries WHERE chat_id=? AND recipient_id=? AND ephemeral_id=?"
+            " AND channel='ephemeral'", (chat_id, recipient_id, ephemeral_id))
+        return [int(r[0]) for r in await cur.fetchall()]
+
     async def deliveries_for(self, chat_id: int, message_id: int) -> list[dict[str, Any]]:
         cur = await self.db.execute("SELECT * FROM deliveries WHERE chat_id=? AND message_id=?", (chat_id, message_id))
         return [dict(r) for r in await cur.fetchall()]

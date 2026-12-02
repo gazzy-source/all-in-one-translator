@@ -7,6 +7,7 @@ fails, the only fallback is a private chat message to a recipient who explicitly
 from __future__ import annotations
 
 import asyncio
+import functools
 import html
 import logging
 import random
@@ -69,6 +70,18 @@ class TelegramTransport:
         self._turn = asyncio.Lock()
         self._per_chat = KeyedLimiter(chat_per_min, 60.0)
         self._per_reader = KeyedLimiter(reader_per_min, 60.0)
+        self._granted: dict[tuple[int, int], float] = {}
+
+    async def acquire(self, chat_id: int, user_id: int) -> None:
+        """Wait for a send slot for this reader in this group and hold it for the next send or edit to them.
+        The caller decides what to send only once the slot is granted (Deliverer merges what queued meanwhile)."""
+        await self._limit(chat_id, user_id)
+        self._granted[(chat_id, user_id)] = time.monotonic()
+
+    async def _limit_or_grant(self, chat_id: int, user_id: int) -> None:
+        granted = self._granted.pop((chat_id, user_id), None)
+        if granted is None or time.monotonic() - granted > 5.0:  # an unused, stale slot is not reused
+            await self._limit(chat_id, user_id)
 
     async def _limit(self, chat_id: int | None = None, user_id: int | None = None) -> None:
         deadline = time.monotonic() + self.max_wait_s
@@ -137,7 +150,7 @@ class TelegramTransport:
 
     async def send_ephemeral(self, chat_id: int, user_id: int, text_html: str, *, reply_to: int | None,
                              thread_id: int | None) -> int:
-        await self._limit(chat_id, user_id)
+        await self._limit_or_grant(chat_id, user_id)
         try:
             msg = await self.bot.send_message(
                 chat_id=chat_id, text=text_html, parse_mode="HTML",
@@ -155,7 +168,7 @@ class TelegramTransport:
         return int(msg.ephemeral_message_id)
 
     async def edit_ephemeral(self, chat_id: int, user_id: int, ephemeral_id: int, text_html: str) -> None:
-        await self._limit(chat_id, user_id)
+        await self._limit_or_grant(chat_id, user_id)
         try:
             await self.bot.edit_ephemeral_message_text(
                 chat_id=chat_id, receiver_user_id=user_id, ephemeral_message_id=ephemeral_id, text=text_html,
@@ -215,6 +228,25 @@ class _Bubble:
 
 
 BUBBLE_WINDOW_S = 20.0
+
+
+@dataclass(slots=True, eq=False)
+class _Queued:
+    d: Delivery
+    r: Recipient
+    show_original: bool
+    done: asyncio.Future[None] | None = None  # set for translations riding on another one's send slot
+    queued_at: float = 0.0  # first time it started waiting (kept across a second attempt)
+    retried: bool = False
+
+
+@dataclass(slots=True, eq=False)
+class _Waiting:
+    """Translations for one reader in one chat/topic that are waiting for the same send slot. When the slot is
+    granted they leave together as one message: during a busy minute a reader gets fewer, fuller messages
+    instead of some translations timing out behind the send budget."""
+    target_lang: str
+    items: list[_Queued]
 
 
 def format_delivery(d: Delivery, *, notice: str | None = None) -> str:
@@ -316,6 +348,7 @@ class Deliverer:
         self.digest = FailureDigest()
         self._bubbles: OrderedDict[tuple[int, int | None, int], _Bubble] = OrderedDict()
         self._locks: WeakValueDictionary[tuple[int, int | None, int], asyncio.Lock] = WeakValueDictionary()
+        self._waiting: dict[tuple[int, int | None, int], _Waiting] = {}
 
     def _lock(self, d: Delivery, r: Recipient) -> asyncio.Lock:
         key = (d.chat_id, d.thread_id, r.user_id)
@@ -329,8 +362,10 @@ class Deliverer:
         """Deliver to every recipient concurrently; one recipient's failure never affects another."""
         await _finish(self._deliver_one(d, r, show_original) for r in recipients)
 
-    async def _append_to_bubble(self, d: Delivery, r: Recipient, view: Delivery) -> bool:
-        """Same sender continues: extend the reader's previous translation in place (no new bubble)."""
+    async def _append_to_bubble(self, d: Delivery, r: Recipient, view: Delivery, addition: str | None = None,
+                                ids: list[int] | None = None) -> bool:
+        """Same sender continues: extend the reader's previous translation in place (no new bubble).
+        `addition`/`ids` append several queued translations of that sender at once."""
         key = (d.chat_id, d.thread_id, r.user_id)
         b = self._bubbles.get(key)
         if (d.append_after is None or d.sender_id is None or d.kind != "text" or d.edited or b is None
@@ -339,7 +374,8 @@ class Deliverer:
                 or b.show_original != bool(view.original_plain) or b.show_sender != view.show_sender
                 or time.monotonic() - b.ts > BUBBLE_WINDOW_S):
             return False
-        text = b.text + "\n" + format_delivery(view)
+        text = b.text + "\n" + (addition if addition is not None else format_delivery(view))
+        ids = ids or d.message_ids
         if len(html_to_plain(text).encode("utf-16-le")) // 2 > MAX_TEXT - 100:
             return False
         for attempt in range(2):
@@ -356,10 +392,10 @@ class Deliverer:
                     return False  # expired/unknown: send a fresh bubble instead
                 raise
         b.text, b.ts = text, time.monotonic()
-        b.last_message_id = max(d.message_ids)
+        b.last_message_id = max(ids)
         if key in self._bubbles:  # other readers may evict this entry while the network call awaits
             self._bubbles.move_to_end(key)
-        for mid in d.message_ids:
+        for mid in ids:
             await self.storage.record_delivery(d.chat_id, mid, r.user_id, channel="ephemeral", status="sent",
                                                lang=d.target_lang, ephemeral_id=b.ephemeral_id)
         self.metrics.inc("delivered.appended")
@@ -387,9 +423,128 @@ class Deliverer:
             self._remember_delivery(d, r)
             self.metrics.inc("recent.rate_limited")
 
-    async def _deliver_one(self, d: Delivery, r: Recipient, show_original: bool) -> None:
-        async with self._lock(d, r):
-            await self._deliver_one_locked(d, r, show_original)
+    async def _deliver_one(self, d: Delivery, r: Recipient, show_original: bool, *,
+                           queued_at: float | None = None, retried: bool = False) -> None:
+        acquire = getattr(self.transport, "acquire", None)
+        if acquire is None or d.kind != "text" or d.edited:
+            async with self._lock(d, r):
+                await self._deliver_one_locked(d, r, show_original)
+            return
+        key = (d.chat_id, d.thread_id, r.user_id)
+        box = self._waiting.get(key)
+        if box is not None and box.target_lang == d.target_lang:
+            # This reader already has a translation waiting for a send slot here: leave together with it.
+            done: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+            box.items.append(_Queued(d, r, show_original, done, queued_at or time.monotonic(), retried))
+            await done
+            return
+        box = _Waiting(d.target_lang, [_Queued(d, r, show_original, None, queued_at or time.monotonic(), retried)])
+        self._waiting[key] = box
+        second_chance: list[_Queued] = []
+        try:
+            async with self._lock(d, r):
+                try:
+                    await acquire(d.chat_id, r.user_id)
+                except DeliveryError as err:
+                    self._close(key, box)
+                    # Translations that joined late have not had their own wait yet: they get one more slot
+                    # instead of failing with the first (never worse than each waiting alone, as before).
+                    young = time.monotonic() - getattr(self.transport, "max_wait_s", 20.0) / 2
+                    for it in box.items:
+                        if it.done is not None and not it.retried and it.queued_at > young:
+                            second_chance.append(it)
+                        else:
+                            await self._failed(it.d, it.r, self._view(it), err)
+                    return
+                self._close(key, box)  # from here on, newer translations wait for the next slot
+                if len(box.items) == 1:
+                    await self._deliver_one_locked(d, r, show_original)
+                else:
+                    await self._deliver_merged(box.items)
+        finally:
+            self._close(key, box)
+            if second_chance:
+                self.metrics.inc("delivery.second_slot", len(second_chance))
+                await asyncio.gather(*(self._deliver_one(it.d, it.r, it.show_original, queued_at=it.queued_at,
+                                                         retried=True) for it in second_chance),
+                                     return_exceptions=True)
+            for it in box.items:
+                if it.done is not None and not it.done.done():
+                    it.done.set_result(None)
+
+    def _close(self, key: tuple[int, int | None, int], box: _Waiting) -> None:
+        if self._waiting.get(key) is box:
+            del self._waiting[key]
+
+    @staticmethod
+    def _view(it: _Queued) -> Delivery:
+        return it.d if (it.show_original or it.r.show_original) else replace(it.d, original_plain=None)
+
+    async def _failed(self, d: Delivery, r: Recipient, view: Delivery, err: DeliveryError) -> None:
+        self._bubbles.pop((d.chat_id, d.thread_id, r.user_id), None)
+        self.metrics.inc(f"delivery_fail.ephemeral.{err.reason.split(':')[0]}")
+        self.digest.add(d.chat_id, d.chat_title, f"ephemeral {err.reason.split(':')[0]}")
+        for mid in d.message_ids:
+            await self.storage.record_delivery(d.chat_id, mid, r.user_id, channel="ephemeral", status="failed",
+                                               lang=d.target_lang, error=err.reason[:80])
+        self._remember_if_limited(d, r, err)
+        await self._fallback(view, r, err)
+
+    async def _deliver_merged(self, items: list[_Queued]) -> None:
+        """Several translations for one reader got one send slot: send them as one message (split only where
+        Telegram's length limit requires). Each part names its sender when the senders differ, because one
+        message can reply to only one original."""
+        r = items[0].r
+        notice = DEFAULT_NOTICE if any(it.r.notice_pending for it in items) else None
+        views = [self._view(it) for it in items]
+        senders = {v.sender_id for v in views}
+        one_sender = len(senders) == 1 and None not in senders and len({v.show_sender for v in views}) == 1
+        shown = [v if one_sender else replace(v, show_sender=True) for v in views]
+        parts = [format_delivery(v) for v in shown]
+        plain_parts = [format_delivery(replace(v, translation_html=html.escape(html_to_plain(v.translation_html))))
+                       for v in shown]
+        tail = f"\n<i>{html.escape(notice)}</i>" if notice else ""
+        chunks: list[list[int]] = [[]]
+        for i in range(len(parts)):
+            candidate = "\n".join(parts[j] for j in [*chunks[-1], i]) + tail
+            if chunks[-1] and len(html_to_plain(candidate).encode("utf-16-le")) // 2 > MAX_TEXT - 100:
+                chunks.append([])
+            chunks[-1].append(i)
+        self.metrics.inc("delivery.merged", len(items) - len(chunks))
+        for n, chunk in enumerate(chunks):
+            group = [items[i] for i in chunk]
+            first, last = views[chunk[0]], views[chunk[-1]]
+            ids = [mid for i in chunk for mid in views[i].message_ids]
+            text = "\n".join(parts[i] for i in chunk)
+            t0 = time.perf_counter()
+            try:
+                if n == 0 and notice is None and one_sender and await self._append_to_bubble(
+                        items[chunk[0]].d, r, first, addition=text, ids=ids):
+                    for it in group:
+                        self._remember_delivery(it.d, it.r)
+                    continue
+                note = tail if n == 0 else ""
+                plain = "\n".join(plain_parts[i] for i in chunk) + note
+                text += note
+                eph_id = await self._send_with_retries(first.chat_id, r.user_id, text, last.message_ids[-1],
+                                                       first.thread_id, functools.partial(str, plain))
+            except DeliveryError as err:
+                for it in group:
+                    await self._failed(it.d, it.r, self._view(it), err)
+                continue
+            self.metrics.observe("delivery_ms", (time.perf_counter() - t0) * 1000)
+            if one_sender:
+                self._remember_bubble(replace(last, message_ids=[max(ids)]), r, eph_id, text)
+            else:
+                self._bubbles.pop((first.chat_id, first.thread_id, r.user_id), None)
+            for it in group:
+                self._remember_delivery(it.d, it.r)
+                self.metrics.inc("delivered.ephemeral")
+                for mid in it.d.message_ids:
+                    await self.storage.record_delivery(it.d.chat_id, mid, r.user_id, channel="ephemeral",
+                                                       status="sent", lang=it.d.target_lang, ephemeral_id=eph_id)
+            if n == 0 and notice:
+                await self.storage.upsert_user(r.user_id, default_notice_sent=True)
 
     async def _deliver_one_locked(self, d: Delivery, r: Recipient, show_original: bool) -> None:
         anchor = d.message_ids[-1]
@@ -401,16 +556,12 @@ class Deliverer:
             if notice is None and await self._append_to_bubble(d, r, view):
                 self._remember_delivery(d, r)
                 return
-            eph_id = await self._send_with_retries(d.chat_id, r.user_id, text, anchor, d.thread_id, view, notice)
+            eph_id = await self._send_with_retries(
+                d.chat_id, r.user_id, text, anchor, d.thread_id,
+                lambda: format_delivery(replace(view, translation_html=html.escape(html_to_plain(
+                    view.translation_html))), notice=notice))
         except DeliveryError as err:
-            self._bubbles.pop((d.chat_id, d.thread_id, r.user_id), None)
-            self.metrics.inc(f"delivery_fail.ephemeral.{err.reason.split(':')[0]}")
-            self.digest.add(d.chat_id, d.chat_title, f"ephemeral {err.reason.split(':')[0]}")
-            for mid in d.message_ids:
-                await self.storage.record_delivery(d.chat_id, mid, r.user_id, channel="ephemeral", status="failed",
-                                                   lang=d.target_lang, error=err.reason[:80])
-            self._remember_if_limited(d, r, err)
-            await self._fallback(view, r, err)
+            await self._failed(d, r, view, err)
             return
         self._remember_delivery(d, r)
         self.metrics.inc("delivered.ephemeral")
@@ -423,7 +574,7 @@ class Deliverer:
             await self.storage.upsert_user(r.user_id, default_notice_sent=True)
 
     async def _send_with_retries(self, chat_id: int, user_id: int, text: str, anchor: int | None,
-                                 thread_id: int | None, d: Delivery, notice: str | None) -> int:
+                                 thread_id: int | None, plain_text: Callable[[], str]) -> int:
         reply_to = anchor
         for attempt in range(3):
             try:
@@ -434,8 +585,7 @@ class Deliverer:
                     reply_to = None  # original deleted meanwhile; deliver without the reply link
                     continue
                 if err.reason == "parse_error":
-                    plain = replace(d, translation_html=html.escape(html_to_plain(d.translation_html)))
-                    text = format_delivery(plain, notice=notice)
+                    text = plain_text()
                     continue
                 if err.retry_after is not None and err.retry_after <= 10 and attempt < 2:
                     self.metrics.inc("delivery_retry_after")
@@ -484,9 +634,13 @@ class Deliverer:
         tasks = []
         for r in recipients:
             row = existing.get(r.user_id)
-            if row and row["channel"] == "ephemeral" and row["status"] == "sent" and row["ephemeral_id"]:
+            if row and row["channel"] == "ephemeral" and row["status"] == "sent" and row["ephemeral_id"] and (
+                    set(await self.storage.ephemeral_originals(d.chat_id, r.user_id, int(row["ephemeral_id"])))
+                    <= set(d.message_ids)):
                 tasks.append(self._edit_one(d, r, int(row["ephemeral_id"]), show_original))
             else:
+                # No translation yet, or it shares one message with other originals (appended or combined):
+                # editing it would replace the others, so the edit arrives as a new ✏️ message instead.
                 tasks.append(self._deliver_one(d, r, show_original))
         await _finish(tasks)
 
