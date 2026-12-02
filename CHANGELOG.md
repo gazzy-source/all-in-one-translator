@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+* The one-time language note in group translations is a one-tap link to the bot's private settings.
+  It used to say "/language", which posts that command to the group when tapped (live: 135 readers got
+  the note; 8 of 222 had ever opened the private chat, where /language, /recent and the backup live).
+
+* Every group message ends with a recorded reason (translated, already in the reader's language, not
+  needed, translation failed, took too long, error) and its detected source language; codes only, no text.
+  `/status` lists messages that reached no reader and why. Live: 76 of 1,263 stayed "processing" with no
+  reason, and the source language was blank for all of them.
+
 * `/status` is a readable report: sections for messages, translation services, delivery, speed, media and
   server load, with Gemini's quota reset countdown, DeepL's monthly use and a "Needs attention" list.
 

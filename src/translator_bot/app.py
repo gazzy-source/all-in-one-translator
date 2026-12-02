@@ -163,12 +163,12 @@ class App:
                 max_media_seconds=self.s.max_media_seconds, max_video_bytes=self.s.max_video_bytes,
                 ocr_gate_frames=self.s.ocr_gate_frames)
             await self.media.warmup()
+        me = await self.bot.get_me()
+        self.bot_username = self.deliverer.bot_username = me.username or ""
         self.pipeline = Pipeline(self.s, self.storage, self.detector, self.orchestrator, self.resolver,
                                  self.deliverer, self.context, self.metrics, self.media, bot_id=self.bot_id,
                                  burst_window=self.s.burst_window_ms / 1000)
         self.pipeline.start()
-        me = await self.bot.get_me()
-        self.bot_username = me.username or ""
         if not me.supports_inline_queries:
             log.warning("inline mode is disabled in BotFather (/setinline)")
         self._tasks.append(asyncio.create_task(self._maintenance(), name="maintenance"))

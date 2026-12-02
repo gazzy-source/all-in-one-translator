@@ -264,7 +264,7 @@ def format_delivery(d: Delivery, *, notice: str | None = None) -> str:
         parts.append(f"<blockquote>{html.escape(truncate(d.original_plain, 300))}</blockquote>")
     parts.append(head + sanitize_html(d.translation_html))
     if notice:
-        parts.append(f"<i>{html.escape(notice)}</i>")
+        parts.append(f"<i>{notice}</i>")  # built by notice_html(): trusted markup
     text = "\n".join(parts)
     if len(html_to_plain(text).encode("utf-16-le")) // 2 > MAX_TEXT - 100:
         body_index = -2 if notice else -1
@@ -293,6 +293,15 @@ def message_link(chat_id: int, message_id: int, thread_id: int | None) -> str | 
 
 
 DEFAULT_NOTICE = "Change your reading language in private with /language."
+
+
+def notice_html(bot_username: str) -> str:
+    """One-time note for readers on the default language. A link opens the bot's private settings in one tap;
+    a bare /language would be sent to the group as a visible message when tapped."""
+    if not bot_username:
+        return html.escape(DEFAULT_NOTICE)
+    link = html.escape(f"https://t.me/{bot_username}?start=settings", quote=True)
+    return f'Not your language? <a href="{link}">Choose your reading language</a> (opens a private chat).'
 
 
 # --- deliverer -----------------------------------------------------------------------------------
@@ -349,6 +358,7 @@ class Deliverer:
         self._bubbles: OrderedDict[tuple[int, int | None, int], _Bubble] = OrderedDict()
         self._locks: WeakValueDictionary[tuple[int, int | None, int], asyncio.Lock] = WeakValueDictionary()
         self._waiting: dict[tuple[int, int | None, int], _Waiting] = {}
+        self.bot_username = ""  # set at startup; the language notice links to the private chat
 
     def _lock(self, d: Delivery, r: Recipient) -> asyncio.Lock:
         key = (d.chat_id, d.thread_id, r.user_id)
@@ -495,7 +505,7 @@ class Deliverer:
         Telegram's length limit requires). Each part names its sender when the senders differ, because one
         message can reply to only one original."""
         r = items[0].r
-        notice = DEFAULT_NOTICE if any(it.r.notice_pending for it in items) else None
+        notice = notice_html(self.bot_username) if any(it.r.notice_pending for it in items) else None
         views = [self._view(it) for it in items]
         senders = {v.sender_id for v in views}
         one_sender = len(senders) == 1 and None not in senders and len({v.show_sender for v in views}) == 1
@@ -503,7 +513,7 @@ class Deliverer:
         parts = [format_delivery(v) for v in shown]
         plain_parts = [format_delivery(replace(v, translation_html=html.escape(html_to_plain(v.translation_html))))
                        for v in shown]
-        tail = f"\n<i>{html.escape(notice)}</i>" if notice else ""
+        tail = f"\n<i>{notice}</i>" if notice else ""
         chunks: list[list[int]] = [[]]
         for i in range(len(parts)):
             candidate = "\n".join(parts[j] for j in [*chunks[-1], i]) + tail
@@ -548,7 +558,7 @@ class Deliverer:
 
     async def _deliver_one_locked(self, d: Delivery, r: Recipient, show_original: bool) -> None:
         anchor = d.message_ids[-1]
-        notice = DEFAULT_NOTICE if r.notice_pending else None
+        notice = notice_html(self.bot_username) if r.notice_pending else None
         view = d if (show_original or r.show_original) else replace(d, original_plain=None)
         text = format_delivery(view, notice=notice)
         t0 = time.perf_counter()

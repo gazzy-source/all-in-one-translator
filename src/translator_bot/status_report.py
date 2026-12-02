@@ -171,6 +171,17 @@ def render_status(i: StatusInputs) -> str:
             + (f" (+{dm:,} by private chat backup)" if dm else ""),
             f"Already in the reader's language: {n('skip.already_target'):,} skipped",
             f"Reused from cache: {pct(hits, hits + misses)} ({hits:,} of {hits + misses:,})"]
+    missed = {"untranslated": "translation failed", "timed_out": "took too long", "error": "bot error",
+              "no_result": "media with nothing readable"}
+    lost = {k: n(f"message.{k}") for k in missed if n(f"message.{k}")}
+    if lost:
+        nobody = sum(v for k, v in lost.items() if k != "no_result")
+        out.append("⚠️ Not translated for anyone: " + ", ".join(f"{v:,} × {missed[k]}" for k, v in lost.items()))
+        if nobody and n("updates.message") and nobody / n("updates.message") >= 0.02:
+            attention.append(f"{pct(nobody, n('updates.message'))} of group messages reached no reader "
+                             f"({', '.join(missed[k] for k in lost if k != 'no_result')}).")
+    if n("message.partly_untranslated"):
+        out.append(f"Translated for some reading languages only: {n('message.partly_untranslated'):,}")
     if n("private.translated") or n("private.nothing"):
         out.append(f"Private chat: {n('private.translated'):,} translated · {n('private.nothing'):,} nothing to translate")
 
