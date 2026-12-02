@@ -100,7 +100,10 @@ async def test_acceptance_three_members(h: Harness) -> None:
     assert en[0].params["reply_parameters"]["message_id"] > 0  # reply context to the original
     assert en[0].params["disable_notification"] is True
     # OWNER never chose a language: default notice shown exactly once
-    assert "/language" in en[0].params["text"] and "Only you see this" not in en[0].params["text"]
+    notice = en[0].params["text"]
+    assert "Choose your reading language" in notice and "Only you see this" not in notice
+    # a one-tap link to the private settings, not a /command that would be posted to the group when tapped
+    assert "?start=settings" in notice and "/language" not in notice
 
     await h.send(group_message("Are you coming tonight?", sender=OWNER, name="Owner"))
     await h.idle()
@@ -112,7 +115,7 @@ async def test_acceptance_three_members(h: Harness) -> None:
     await h.idle()
     en = h.tg.ephemeral_to(OWNER)
     assert len(en) == 2 and "dude, what's the plan?" in en[1].params["text"]
-    assert "/language" not in en[1].params["text"]  # notice only once
+    assert "Choose your reading language" not in en[1].params["text"]  # notice only once
     assert len(h.tg.ephemeral_to(HINDI)) == 2  # romanized Hindi is already Hindi for the Hindi reader
 
     await h.send(group_message("😂😂😂", sender=OUTSIDER))
@@ -655,14 +658,14 @@ async def test_additional_reading_does_not_hide_mixed_language_content(h: Harnes
 async def test_revocation_during_provider_call_blocks_delivery(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
     pipeline = h.app.pipeline
     assert pipeline is not None
-    translate = pipeline._translate_for
+    translate = pipeline._translate_outcome
 
     async def revoke(*args: Any, **kwargs: Any) -> Any:
         result = await translate(*args, **kwargs)
         await h.app.storage.set_approved(HINDI, False, by=OWNER)
         return result
 
-    monkeypatch.setattr(pipeline, "_translate_for", revoke)
+    monkeypatch.setattr(pipeline, "_translate_outcome", revoke)
     await h.send(group_message("¿Alguien sabe si mañana estará abierto? 😂", sender=SPANISH_SPEAKER))
     await h.idle()
     assert not h.tg.ephemeral_to(HINDI) and len(h.tg.ephemeral_to(OWNER)) == 1
@@ -1216,3 +1219,47 @@ async def test_owner_status_is_a_readable_report_and_private_only(h: Harness) ->
     await h.send(dm(OUTSIDER, "/status"))
     assert all("Bot status" not in c.params.get("text", "") for c in h.tg.dms_to(OUTSIDER)[before:])
     assert not h.tg.public_group_output()
+
+
+async def test_every_message_ends_with_a_reason_and_its_source_language(h: Harness) -> None:
+    """Owners must be able to see how many messages nobody got and why (live: 76 of 1,263 stayed
+    "processing" with no reason). Only status and language codes are stored, never text."""
+    from translator_bot.providers.base import ErrorKind
+
+    ok = group_message("¿Alguien sabe si mañana estará abierto?", sender=SPANISH_SPEAKER)
+    await h.send(ok)
+    await h.idle()
+    row = await h.app.storage.get_message(GROUP_ID, ok["message_id"])
+    assert row and row["status"] == "done" and row["source_lang"] == "es"
+
+    h.gemini.fail = [ErrorKind.QUOTA] * 20
+    h.deepl.fail = [ErrorKind.QUOTA] * 20
+    lost = group_message("¿Y el sábado también abren temprano?", sender=SPANISH_SPEAKER)
+    await h.send(lost)
+    await h.idle()
+    row = await h.app.storage.get_message(GROUP_ID, lost["message_id"])
+    assert row and row["status"] == "untranslated" and row["source_lang"] == "es"
+    assert h.app.metrics.counters["message.untranslated"] == 1
+    assert not h.tg.public_group_output()
+
+
+async def test_a_message_whose_job_runs_out_of_time_is_recorded_as_timed_out(
+        h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    pipeline = h.app.pipeline
+    assert pipeline is not None
+    pipeline.text_lane.job_timeout = 0.2
+
+    async def slow(*args: Any, **kwargs: Any) -> Any:
+        await asyncio.sleep(5)
+
+    monkeypatch.setattr(pipeline, "_translate_outcome", slow)
+    msg = group_message("¿Alguien sabe si mañana estará abierto?", sender=SPANISH_SPEAKER)
+    await h.send(msg)
+    await h.idle()
+    for _ in range(50):
+        row = await h.app.storage.get_message(GROUP_ID, msg["message_id"])
+        if row and row["status"] != "processing":
+            break
+        await asyncio.sleep(0.05)
+    assert row and row["status"] == "timed_out"
+    assert h.app.metrics.counters["message.timed_out"] == 1

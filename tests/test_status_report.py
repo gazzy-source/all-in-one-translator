@@ -112,3 +112,13 @@ def test_gemini_reset_countdown_and_durations() -> None:
     assert abs(left - 18 * 3600) <= 30
     assert pacific_today(datetime.fromtimestamp(now.timestamp() + left + 1, UTC)) != pacific_today(now)
     assert [duration(s) for s in (5, 600, 10_877, 200_000)] == ["5 s", "10 min", "3 h 1 min", "2 d 7 h"]
+
+
+def test_status_says_how_many_messages_reached_nobody_and_why() -> None:
+    snap = {"uptime_s": 600, "counters": {"updates.message": 100, "delivered.ephemeral": 300,
+                                          "message.untranslated": 3, "message.timed_out": 2,
+                                          "message.partly_untranslated": 1}, "latency_ms": {}}
+    text = render_status(StatusInputs(snap, 0))
+    valid_html(text)
+    assert "Not translated for anyone: 3 × translation failed, 2 × took too long" in text
+    assert "some reading languages only: 1" in text and "5% of group messages reached no reader" in text

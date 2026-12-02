@@ -576,8 +576,28 @@ class Pipeline:
         return [r for r in await self.resolver.resolve(meta.chat_id, meta.sender_id)
                 if r.user_id in ids and r.lang == lang]
 
+    async def _ended_without_result(self, chat_id: int, ids: list[int], status: str) -> None:
+        """A job that was cancelled (lane time limit, shutdown) or crashed leaves its messages with a reason
+        instead of "processing", so owners can see how many messages nobody got and why."""
+        try:
+            if await asyncio.shield(self.storage.finish_unfinished(chat_id, ids, status)):
+                self.metrics.inc(f"message.{status}", len(ids))
+        except Exception:  # never mask the original failure
+            log.debug("could not record message outcome", exc_info=True)
+
     async def _process_text(self, meta: UnitMeta, items: list[BurstItem], *, edited: bool = False) -> None:
         ids = [i.message_id for i in items]
+        try:
+            await self._process_text_guarded(meta, items, ids, edited=edited)
+        except asyncio.CancelledError:
+            await self._ended_without_result(meta.chat_id, ids, "timed_out")
+            raise
+        except Exception:
+            await self._ended_without_result(meta.chat_id, ids, "error")
+            raise
+
+    async def _process_text_guarded(self, meta: UnitMeta, items: list[BurstItem], ids: list[int], *,
+                                    edited: bool) -> None:
         async with self._message_locks(meta.chat_id, ids):
             if not edited and await self._already_delivered(meta.chat_id, ids):
                 self.metrics.inc("skip.superseded_by_edit")  # an edit already delivered the newer text
@@ -599,9 +619,13 @@ class Pipeline:
         plain = "\n".join(i.plain for i in items)
         glossary = tuple(await self.storage.glossary(meta.chat_id))
 
+        outcomes: list[str] = []  # per reading language: sent | same | failed | not_needed
+        sources: list[str] = []
+
         async def one(lang: str, rs: list[Recipient]) -> None:
             rs = await self._filter_readers(plain, lang, rs)
             if not rs:
+                outcomes.append("not_needed")
                 return
             parent = None
             if meta.reply_ctx and meta.settings.get("context", True):
@@ -609,19 +633,22 @@ class Pipeline:
                     self._translate_outcome(meta, text_html, plain, lang, glossary=glossary),
                     self._translated_parent(meta, lang, glossary),
                 )
-                if translation is None:
-                    if reason != "same" or not parent or parent == meta.reply_ctx.text:
-                        return
-                    # The reply is readable, but its parent still needs translating.
-                    translation = _html.escape(plain)
             else:
-                out = await self._translate_for(meta, text_html, plain, lang, glossary=glossary)
-                if out is None:
+                translation, src, reason = await self._translate_outcome(meta, text_html, plain, lang,
+                                                                         glossary=glossary)
+            if src:
+                sources.append(src)
+            if translation is None:
+                if not meta.reply_ctx or reason != "same" or not parent or parent == meta.reply_ctx.text:
+                    outcomes.append(reason or "failed")
                     return
-                translation, src = out
+                # The reply is readable, but its parent still needs translating.
+                translation = _html.escape(plain)
             rs = await self._filter_readers(plain, lang, await self._current_readers(meta, lang, rs))
             if not rs:
+                outcomes.append("not_needed")
                 return
+            outcomes.append("sent")
             d = Delivery(meta.chat_id, meta.chat_title, meta.thread_id, [i.message_id for i in items],
                          meta.sender_name, src, lang, translation, "text", plain, edited,
                          show_sender=bool(meta.settings.get("show_sender")), sender_id=meta.sender_id,
@@ -634,8 +661,16 @@ class Pipeline:
         if len(by_lang) > 1 and self.s.gemini_batch_targets:
             await self._prefetch_languages(meta, text_html, plain, by_lang, glossary)
         await asyncio.gather(*(one(lang, rs) for lang, rs in by_lang.items()), return_exceptions=False)
+        status = _message_status(outcomes)
+        if status != "done":
+            self.metrics.inc(f"message.{status}", len(items))
+        elif "failed" in outcomes:
+            self.metrics.inc("message.partly_untranslated", len(items))
+        fields: dict[str, Any] = {"status": status}
+        if sources:
+            fields["source_lang"] = max(set(sources), key=sources.count)
         for it in items:
-            await self.storage.update_message(meta.chat_id, it.message_id, status="done")
+            await self.storage.update_message(meta.chat_id, it.message_id, **fields)
         self.metrics.observe("pipeline_text_ms", (time.perf_counter() - t0) * 1000)
 
     async def _prefetch_languages(self, meta: UnitMeta, text_html: str, plain: str,
@@ -658,6 +693,16 @@ class Pipeline:
             log.warning("multi-language prefetch failed", exc_info=True)  # the per-language path still runs
 
     async def _process_media(self, msg: Message, el: Eligible, meta: UnitMeta, *, edited: bool = False) -> None:
+        try:
+            await self._process_media_guarded(msg, el, meta, edited=edited)
+        except asyncio.CancelledError:
+            await self._ended_without_result(meta.chat_id, [msg.message_id], "timed_out")
+            raise
+        except Exception:
+            await self._ended_without_result(meta.chat_id, [msg.message_id], "error")
+            raise
+
+    async def _process_media_guarded(self, msg: Message, el: Eligible, meta: UnitMeta, *, edited: bool) -> None:
         async with self._message_locks(meta.chat_id, [msg.message_id]):
             if not edited and await self._already_delivered(meta.chat_id, [msg.message_id]):
                 self.metrics.inc("skip.superseded_by_edit")
@@ -713,6 +758,8 @@ class Pipeline:
                 self._media_memo.popitem(last=False)
         icon = {Kind.VIDEO: "🎬 ", Kind.VOICE: "🎙 "}.get(el.kind, "🖼 ")
 
+        produced: list[str | None] = []  # one entry per language that got a translation
+
         async def one(lang: str, rs: list[Recipient]) -> None:
             parts: list[str] = []
             src: str | None = None
@@ -737,6 +784,7 @@ class Pipeline:
                     parts.append((icon if el.plain else "") + tr)
             if not parts:
                 return
+            produced.append(src)
             parent = await self._translated_parent(meta, lang, glossary)
             rs = await self._current_readers(meta, lang, rs)
             caption_readers = await self._filter_readers(el.plain, lang, rs)
@@ -769,9 +817,26 @@ class Pipeline:
             await asyncio.gather(*(deliver_reader(r) for r in rs))
 
         await asyncio.gather(*(one(lang, rs) for lang, rs in by_lang.items()))
-        await self.storage.update_message(meta.chat_id, msg.message_id, status="done")
+        media_status = "done" if produced else "no_result"  # nothing readable, or the reading failed
+        if media_status != "done":
+            self.metrics.inc(f"message.{media_status}")
+        media_fields: dict[str, Any] = {"status": media_status}
+        if src_seen := [s for s in produced if s]:
+            media_fields["source_lang"] = src_seen[0]
+        await self.storage.update_message(meta.chat_id, msg.message_id, **media_fields)
         self.metrics.observe(f"pipeline_media_ms.{el.kind.value}", (time.perf_counter() - t0) * 1000)
 
+
+
+def _message_status(outcomes: list[str]) -> str:
+    """Final status of a text message from its per-language outcomes (stored; no text)."""
+    if "sent" in outcomes:
+        return "done"
+    if "failed" in outcomes:
+        return "untranslated"  # a reader needed it and no provider produced a valid translation
+    if outcomes and all(o == "same" for o in outcomes):
+        return "same_language"
+    return "not_needed"  # readers already read the source language
 
 
 def _supported_lang(code: str | None) -> str | None:

@@ -134,10 +134,11 @@ async def test_edit_of_a_message_sharing_a_bubble_arrives_new_instead_of_replaci
 async def test_language_notice_is_added_once_to_a_merged_message(storage: Storage) -> None:
     t = GatedTransport()
     dl = Deliverer(t, storage, Metrics())
+    dl.bot_username = "TranslatorBot"
     jobs = [asyncio.create_task(dl.deliver(d, [reader(notice=True)])) for d in
             (msg(1, "a", 7, "S"), msg(2, "b", 8, "R"))]
     await settle(t, *jobs)
-    assert len(t.sends) == 1 and t.sends[0]["text"].count("/language") == 1
+    assert len(t.sends) == 1 and t.sends[0]["text"].count("Choose your reading language") == 1
 
 
 async def test_translation_that_joined_late_gets_its_own_slot_when_the_shared_one_fails(storage: Storage) -> None:

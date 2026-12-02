@@ -595,3 +595,12 @@ def test_language_picker_shows_flags_and_keeps_current_language_first() -> None:
     assert ui.flag("ca") == "🌐" and ui.flag("cy").startswith("🏴") and len(ui.flag("cy")) == 7
     page = [b.text for r in ui.language_page(0, "en").inline_keyboard for b in r]
     assert any(t.endswith("Afrikaans") and t.startswith("🇿🇦") for t in page)
+
+
+def test_message_status_from_language_outcomes() -> None:
+    from translator_bot.pipeline import _message_status
+
+    assert _message_status(["failed", "sent"]) == "done"
+    assert _message_status(["failed", "same"]) == "untranslated"
+    assert _message_status(["same", "same"]) == "same_language"
+    assert _message_status(["not_needed", "same"]) == "not_needed"

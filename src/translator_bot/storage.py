@@ -499,6 +499,18 @@ class Storage:
                               (*fields.values(), chat_id, message_id))
         await self.db.commit()
 
+    async def finish_unfinished(self, chat_id: int, message_ids: list[int], status: str) -> int:
+        """Give messages still marked "processing" a final status (a job that timed out or failed).
+        Never overwrites a status a finished job already wrote. Returns how many were updated."""
+        if not message_ids:
+            return 0
+        marks = ",".join("?" * len(message_ids))
+        cur = await self.db.execute(
+            f"UPDATE messages SET status=? WHERE chat_id=? AND status='processing' AND message_id IN ({marks})",  # noqa: S608  # nosec B608
+            (status, chat_id, *message_ids))
+        await self.db.commit()
+        return cur.rowcount or 0
+
     # -- deliveries ------------------------------------------------------------------------------
     async def record_delivery(self, chat_id: int, message_id: int, recipient_id: int, *, channel: str, status: str,
                               lang: str | None, ephemeral_id: int | None = None, dm_message_id: int | None = None,
