@@ -9,6 +9,12 @@
   busiest group first and point readers to /recent; load notices give the measured CPU/memory pressure and
   whether anything was dropped (at most hourly when nothing was).
 
+* Load notices need the 5-minute pressure average over the limit (or dropped requests): one-minute memory
+  spikes on a small swapping server no longer send hourly "sustained load" notices.
+
+* Delivery digests name the real limit: a translation that timed out while held by a busy group's send
+  budget is reported as "this group's send limit", not the bot-wide limit.
+
 * "member not found" from Telegram is a cached non-member instead of a failed lookup on every message.
 
 * Short Persian chat constructions preserve who spoke, singular/plural possessions and price-related courtesy.

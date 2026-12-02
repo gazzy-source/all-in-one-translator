@@ -247,10 +247,14 @@ class App:
             self.busy = pressure or shed > previous_shed
             previous_shed = shed
             dropped = shed - reported_shed
-            if (pressure or dropped) and now >= next_notice:
+            # Owners hear about load only when it lasted (5-minute average over the line) or cost requests:
+            # one-minute spikes on a small, swapping server are routine and only slow replies a little.
+            sustained = status_report.host_pressure(window="avg300")
+            sustained_busy = status_report.is_busy(sustained)
+            if (sustained_busy or dropped) and now >= next_notice:
                 # Load alone (nothing dropped) is reported at most hourly; dropped requests every 15 minutes.
-                await self.notify_owners(status_report.load_notice(status_report.host_pressure(), dropped)
-                                         if pressure else
+                await self.notify_owners(status_report.load_notice(sustained, dropped)
+                                         if sustained_busy else
                                          f"⏳ <b>Translation queues are full</b>\n{dropped:,} translation request"
                                          f"{'s' if dropped != 1 else ''} could not be queued and were skipped. "
                                          "/status")

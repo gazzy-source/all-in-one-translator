@@ -1090,6 +1090,7 @@ async def test_help_picker_remembers_origin_and_rechecks_group_access(h: Harness
 
 async def test_queue_pressure_notifies_owner_once_and_appears_in_private_help(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("translator_bot.app._host_busy", lambda: True)
+    monkeypatch.setattr("translator_bot.status_report.host_pressure", lambda *_, **__: {"cpu": 70.0})  # 5-min avg
     h.app.metrics.inc("queue.media.shed", 4)
     notified = asyncio.Event()
     notify = h.app.notify_owners
