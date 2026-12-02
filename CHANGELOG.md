@@ -12,6 +12,15 @@
 * Load notices need the 5-minute pressure average over the limit (or dropped requests): one-minute memory
   spikes on a small swapping server no longer send hourly "sustained load" notices.
 
+* Busy groups: a reader's translations waiting for the same send slot leave as one message (labelled by
+  sender when several people wrote), so fewer are held back while send rates stay unchanged and inside
+  Telegram's limits. Replaying the worst production minutes: held-back translations 53–92 → 13–23 and
+  13–34 → 0, slowest delivery about 50 s → 20 s. `/status` shows merged sends and whether Telegram ever
+  asked the bot to slow down.
+
+* Editing a message whose translation shares a bubble with other messages now sends a new ✏️ translation
+  instead of replacing the whole bubble.
+
 * Delivery digests name the real limit: a translation that timed out while held by a busy group's send
   budget is reported as "this group's send limit", not the bot-wide limit.
 

@@ -104,3 +104,15 @@ async def test_rate_limited_edit_replaces_private_recovery_copy() -> None:
     entries = deliverer.recent.rows(12, "en")
     assert len(entries) == 1 and "Corrected text" in entries[0].html
     transport.send_ephemeral.assert_not_awaited()
+
+
+async def test_reserved_slot_is_spent_by_exactly_one_send() -> None:
+    bot = AsyncMock()
+    bot.send_message.return_value.ephemeral_message_id = 1
+    transport = TelegramTransport(bot, reader_per_min=1)
+    await transport.acquire(-1, 10)  # the reader's only slot this minute
+    await transport.send_ephemeral(-1, 10, "merged", reply_to=None, thread_id=None)  # uses it, no second wait
+    transport.max_wait_s = 0.2
+    with pytest.raises(DeliveryError, match="reader send limit"):
+        await transport.send_ephemeral(-1, 10, "next", reply_to=None, thread_id=None)
+    assert bot.send_message.await_count == 1

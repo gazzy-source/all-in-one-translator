@@ -65,6 +65,9 @@ Maria: ¿Alguien sabe si mañana             Maria: ¿Alguien sabe si mañana   
 - Consecutive text from the same sender can extend your previous private translation when each message follows
   within 20 seconds of the last.
   Replies, interruptions, changed language/display preferences, and long output start a fresh bubble.
+- In a very busy group, translations waiting for your next send slot arrive together in one private message,
+  each line labelled with its sender when several people wrote. Nothing is dropped from it; it keeps the bot
+  inside Telegram's send limits without holding your translations back.
 - Optional, consent-only **private-chat backup** if in-group delivery fails. Never a public fallback.
 
 ### Understands real chat

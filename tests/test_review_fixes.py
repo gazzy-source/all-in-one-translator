@@ -410,8 +410,7 @@ async def test_send_retries_once_on_network_error(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(dmod.asyncio, "sleep", no_sleep)
     d = Deliverer.__new__(Deliverer)
     d.transport, d.metrics = T(), Metrics()  # type: ignore[assignment]
-    dl = Delivery(1, "g", None, [5], "M", "es", "en", "hi")
-    assert await d._send_with_retries(1, 42, "hi", 5, None, dl, None) == 77 and len(calls) == 2
+    assert await d._send_with_retries(1, 42, "hi", 5, None, lambda: "hi") == 77 and len(calls) == 2
 
 
 @pytest.mark.media
