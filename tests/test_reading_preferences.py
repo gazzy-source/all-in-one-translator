@@ -17,7 +17,7 @@ from translator_bot.recipients import Recipient
 from translator_bot.storage import MIGRATIONS, Storage, User
 
 
-@pytest.mark.parametrize("version", [3, 4])
+@pytest.mark.parametrize("version", [3, 4, 5])  # 5 = production before provider_usage
 async def test_upgrade_existing_database_preserves_preferences(tmp_path: Path, version: int) -> None:
     path = tmp_path / "old.sqlite3"
     db = sqlite3.connect(path)
