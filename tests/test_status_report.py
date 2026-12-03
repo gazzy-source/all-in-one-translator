@@ -122,3 +122,12 @@ def test_status_says_how_many_messages_reached_nobody_and_why() -> None:
     valid_html(text)
     assert "Not translated for anyone: 3 × translation failed, 2 × took too long" in text
     assert "some reading languages only: 1" in text and "5% of group messages reached no reader" in text
+
+
+def test_status_shows_where_gemini_requests_go() -> None:
+    from translator_bot.status_report import gemini_requests_line
+
+    line = gemini_requests_line({"group.first": 50, "reply_context.first": 30, "group.hedge": 10, "media.retry": 10})
+    assert line.startswith("100 requests: group messages 60%, quoted replies 30%, media 10%")
+    assert "second try on a slow answer 10%" in line and "retry on the other model 10%" in line
+    assert gemini_requests_line({}) == ""

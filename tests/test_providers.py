@@ -375,3 +375,23 @@ async def test_orchestrator_prefetch_through_the_real_gemini_request() -> None:
     assert await o.prefetch(items, scope="-1") == 2 and len(seen) == 1
     res = await o.translate(items[1][0], d, scope="-1")
     assert res is not None and res.translation == "क्या हाल है यार" and len(seen) == 1
+
+
+async def test_gemini_counts_every_request_it_sends_by_cause_and_attempt() -> None:
+    """Measuring where the free daily quota goes: one count per request actually sent, never message text."""
+    from translator_bot.providers.base import REQUEST_PURPOSE
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if "/models/fast-m:" in req.url.path:
+            return httpx.Response(503, json={"error": {"status": "UNAVAILABLE"}})
+        return httpx.Response(200, json=gemini_ok(
+            {"needs_translation": True, "source_language": "es", "translation": "oh well", "confidence": 0.9}))
+
+    g, _ = make_gemini(handler, fallback_model="alt-m")
+    await g.translate(TranslationJob("ni modo", "en"), quality=False, timeout=10)
+    token = REQUEST_PURPOSE.set("reply_context")
+    try:
+        await g.translate(TranslationJob("otra vez", "en"), quality=False, timeout=10)
+    finally:
+        REQUEST_PURPOSE.reset(token)
+    assert g.requests == {"other.first": 1, "other.retry": 1, "reply_context.first": 1, "reply_context.retry": 1}

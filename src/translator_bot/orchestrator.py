@@ -22,6 +22,7 @@ from translator_bot.detect import Detection, Verdict
 from translator_bot.languages import LANGUAGES, same_language
 from translator_bot.metrics import Metrics
 from translator_bot.providers.base import (
+    REQUEST_PURPOSE,
     RETRYABLE,
     ErrorKind,
     ProviderError,
@@ -187,6 +188,16 @@ class Orchestrator:
     async def translate(self, job: TranslationJob, det: Detection | None, *, purpose: Purpose = "group",
                         scope: str = "", deadline_s: float = 15.0) -> TranslationResult | None:
         """Returns a result with needs_translation=True and a validated translation, or None (stay silent)."""
+        # Count provider requests by cause; a caller's more specific label (e.g. reply context) wins.
+        token = REQUEST_PURPOSE.set(purpose) if REQUEST_PURPOSE.get() == "other" else None
+        try:
+            return await self._translate_labelled(job, det, purpose=purpose, scope=scope, deadline_s=deadline_s)
+        finally:
+            if token is not None:
+                REQUEST_PURPOSE.reset(token)
+
+    async def _translate_labelled(self, job: TranslationJob, det: Detection | None, *, purpose: Purpose,
+                                  scope: str, deadline_s: float) -> TranslationResult | None:
         uses_context = bool(job.context or job.reply_to)
         key = cache_key(job, scope, uses_context)
         hit = self.cache.get(key)
@@ -230,6 +241,14 @@ class Orchestrator:
         the same checks `translate` applies; anything else is left uncached and translated on its own later.
         Returns how many targets were cached. Never raises for provider problems.
         """
+        token = REQUEST_PURPOSE.set("languages_batch")
+        try:
+            return await self._prefetch(items, scope=scope, purpose=purpose, timeout=timeout)
+        finally:
+            REQUEST_PURPOSE.reset(token)
+
+    async def _prefetch(self, items: list[tuple[TranslationJob, Detection | None]], *, scope: str,
+                        purpose: Purpose, timeout: float) -> int:
         gemini = self.providers.get("gemini")
         many = getattr(gemini, "translate_many", None)
         if gemini is None or many is None or not self.breakers["gemini"].allow():

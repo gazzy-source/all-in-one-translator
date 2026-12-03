@@ -26,7 +26,7 @@ from translator_bot.languages import LANGUAGES, same_language
 from translator_bot.media.processor import AUDIO_KINDS, MediaProcessor, MediaReadError, MediaText
 from translator_bot.metrics import Metrics
 from translator_bot.orchestrator import Orchestrator
-from translator_bot.providers.base import ContextLine, TranslationJob
+from translator_bot.providers.base import REQUEST_PURPOSE, ContextLine, TranslationJob
 from translator_bot.recipients import Recipient, RecipientResolver
 from translator_bot.storage import Chat, Storage
 from translator_bot.textutil import restrict_links, truncate
@@ -399,7 +399,11 @@ class Pipeline:
                 and time.monotonic() - record.created <= min(self.edit_memory_s, self.context.ttl_s)
                 and len(record.items) == 1 and source in record.items[0].plain):
             parent = record.meta
-        out, _, why = await self._translate_outcome(parent, source, source, lang, glossary=glossary)
+        token = REQUEST_PURPOSE.set("reply_context")  # the quoted message, translated for this reader language
+        try:
+            out, _, why = await self._translate_outcome(parent, source, source, lang, glossary=glossary)
+        finally:
+            REQUEST_PURPOSE.reset(token)
         if why == "same":
             return source
         return _html.unescape(out) if out else None

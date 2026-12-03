@@ -1205,6 +1205,7 @@ def _status_text(app: App) -> str:
         gemini_text_models=tuple(m for m in (g.fast_model, g.fallback_model, g.reserve_model) if m) if g else (),
         gemini_reset_s=seconds_until_pacific_midnight() if g else None,
         gemini_hedged=g.hedged if g else 0,
+        gemini_requests=dict(g.requests) if g else None,
         deepl_chars=((app.deepl.char_count or 0) + app.deepl.local_chars, app.deepl.char_limit)
         if app.deepl and app.deepl.char_limit else None,
         queues=(app.pipeline.text_lane.size, app.pipeline.media_lane.size) if app.pipeline else None,
