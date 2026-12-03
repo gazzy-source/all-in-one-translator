@@ -135,6 +135,8 @@ class App:
                 quality_thinking=self.s.gemini_quality_thinking, rpm=self.s.gemini_rpm, rpd=self.s.gemini_rpd, store=self.s.gemini_store,
                 hedge_s=self.s.gemini_hedge_s, base_url=self.s.gemini_base_url)
             self.providers["gemini"] = self.gemini
+            # A restart must not forget requests already spent today (Google's day runs to Pacific midnight).
+            self.gemini.restore_usage(await self.storage.load_daily_usage("gemini"))
         if self.s.deepl_api_key and self._injected_providers is None:
             self.deepl = DeepLProvider(self.s.deepl_api_key.get_secret_value(), rpm=self.s.deepl_rpm,
                                        monthly_char_budget=self.s.deepl_monthly_char_budget)
@@ -218,6 +220,7 @@ class App:
         if self.pipeline:
             await self.pipeline.stop()
         await drain_deliveries(10.0)  # shielded sends still in flight must record before the DB closes
+        await self._save_usage()
         await self._flush_digest()
         if self.media:
             await self.media.close()
@@ -260,6 +263,7 @@ class App:
                                          "/status")
                 reported_shed = shed
                 next_notice = now + (900 if dropped else 3600)
+            await self._save_usage()
             for notice in self.quota_watch.pending(self.gemini, self.deepl):
                 await self.notify_owners(notice)
             strikes = 0 if h["ok"] else strikes + 1
@@ -287,6 +291,14 @@ class App:
                     await self.deepl.refresh_usage()
             except Exception:
                 log.exception("maintenance failed")
+
+    async def _save_usage(self) -> None:
+        if self.gemini is None:
+            return
+        try:
+            await self.storage.save_daily_usage("gemini", self.gemini.usage_state())
+        except Exception:  # never let bookkeeping stop the watchdog or a shutdown
+            log.warning("could not save Gemini usage", exc_info=True)
 
     async def _flush_digest(self) -> None:
         text = self.deliverer.digest.drain(self.s.failure_digest_minutes)

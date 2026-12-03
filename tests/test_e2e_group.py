@@ -1265,3 +1265,24 @@ async def test_a_message_whose_job_runs_out_of_time_is_recorded_as_timed_out(
         await asyncio.sleep(0.05)
     assert row and row["status"] == "timed_out"
     assert h.app.metrics.counters["message.timed_out"] == 1
+
+
+async def test_gemini_daily_usage_is_restored_from_the_database_on_start(tmp_path: Path, detector: Any) -> None:
+    from translator_bot.providers.gemini import GeminiProvider
+    from translator_bot.storage import Storage
+
+    settings = make_settings(tmp_path)
+    tg = FakeTelegram(members={GROUP_ID: {OWNER, BOT_ID}}, admins={GROUP_ID})
+    app = App(settings, session=FakeSession(tg), providers={"deepl": FakeProvider("deepl")}, detector=detector)
+    await app.start()
+    gem = GeminiProvider("k", fast_model="fast-m", quality_model="fast-m", vision_model="vis-m", rpd=50)
+    app.gemini = gem
+    gem.restore_usage({"fast-m": (gem.usage_state()["fast-m"][0], 37)})
+    await app.stop()  # a clean shutdown saves today's count
+
+    stored = Storage(settings.database_path)
+    await stored.open()
+    try:
+        assert (await stored.load_daily_usage("gemini"))["fast-m"][1] == 37
+    finally:
+        await stored.close()

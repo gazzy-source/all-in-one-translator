@@ -131,6 +131,16 @@ MIGRATIONS: list[str] = [
     ALTER TABLE users ADD COLUMN also_reads TEXT NOT NULL DEFAULT '';
     ALTER TABLE users ADD COLUMN show_original INTEGER NOT NULL DEFAULT 0;
     """,
+    # 6: provider daily request counts survive restarts (counts only), so a deploy can't re-spend a quota
+    """
+    CREATE TABLE provider_usage (
+        provider TEXT NOT NULL,
+        model TEXT NOT NULL,
+        day TEXT NOT NULL,
+        used INTEGER NOT NULL,
+        PRIMARY KEY (provider, model)
+    );
+    """,
 ]
 
 DEFAULT_CHAT_SETTINGS: dict[str, Any] = {
@@ -498,6 +508,20 @@ class Storage:
         await self.db.execute(f"UPDATE messages SET {cols} WHERE chat_id=? AND message_id=?",  # noqa: S608  # nosec B608
                               (*fields.values(), chat_id, message_id))
         await self.db.commit()
+
+    async def save_daily_usage(self, provider: str, usage: dict[str, tuple[str, int]]) -> None:
+        """Remember today's request count per model ({model: (day, used)})."""
+        if not usage:
+            return
+        await self.db.executemany(
+            "INSERT INTO provider_usage(provider, model, day, used) VALUES (?,?,?,?) "
+            "ON CONFLICT(provider, model) DO UPDATE SET day=excluded.day, used=excluded.used",
+            [(provider, model, day, used) for model, (day, used) in usage.items()])
+        await self.db.commit()
+
+    async def load_daily_usage(self, provider: str) -> dict[str, tuple[str, int]]:
+        cur = await self.db.execute("SELECT model, day, used FROM provider_usage WHERE provider=?", (provider,))
+        return {r["model"]: (r["day"], int(r["used"])) for r in await cur.fetchall()}
 
     async def finish_unfinished(self, chat_id: int, message_ids: list[int], status: str) -> int:
         """Give messages still marked "processing" a final status (a job that timed out or failed).

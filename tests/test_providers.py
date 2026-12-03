@@ -395,3 +395,14 @@ async def test_gemini_counts_every_request_it_sends_by_cause_and_attempt() -> No
     finally:
         REQUEST_PURPOSE.reset(token)
     assert g.requests == {"other.first": 1, "other.retry": 1, "reply_context.first": 1, "reply_context.retry": 1}
+
+
+def test_gemini_daily_usage_survives_a_restart_but_not_the_quota_reset() -> None:
+    """Live 2026-12-03: every deploy reset the in-memory count, so a restart could re-spend a used-up quota."""
+    g, _ = make_gemini(lambda r: httpx.Response(500), rpd=10)
+    today = g.usage_state()["fast-m"][0]
+    g.restore_usage({"fast-m": (today, 10), "qual-m": (today, 3), "gone-m": (today, 5), "vis-m": ("1999-01-01", 9)})
+    snap = g.quota_snapshot()
+    assert snap["fast-m"]["rpd_remaining"] == 0 and snap["qual-m"]["rpd_used"] == 3
+    assert snap["vis-m"]["rpd_used"] == 0  # yesterday's count: the quota has reset since
+    assert g.usage_state()["fast-m"] == (today, 10)

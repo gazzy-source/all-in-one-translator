@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* Gemini's daily request count survives restarts (database migration 6, counts only). Before, every deploy
+  or restart reset it to zero, so the bot could spend a quota Google had already counted that day.
+
 * Gemini requests are counted by cause (group messages, quoted replies, batched languages, media, inline,
   private chat) and by attempt (first, second try on a slow answer, retry on the other model, reserve).
   `/status` shows the split and the log records it every 30 minutes (counts only). Measurement for cutting

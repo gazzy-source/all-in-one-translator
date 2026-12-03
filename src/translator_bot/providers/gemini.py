@@ -129,6 +129,22 @@ class GeminiProvider:
     def available(self, model: str) -> bool:
         return self._rpd[model].remaining() > 0 and self._rpm[model].wait_time() == 0
 
+    def usage_state(self) -> dict[str, tuple[str, int]]:
+        """{model: (Pacific day, requests counted)}: persisted so a restart doesn't forget today's usage."""
+        for q in self._rpd.values():
+            q.remaining()  # rolls a counter over to the new day first
+        return {m: (q.day, q.used) for m, q in self._rpd.items()}
+
+    def restore_usage(self, saved: dict[str, tuple[str, int]]) -> None:
+        """Take over today's counts after a restart. Counts from an earlier day are ignored (quota reset)."""
+        for model, (day, used) in saved.items():
+            q = self._rpd.get(model)
+            if q is None:
+                continue
+            q.remaining()  # rolls the counter over to today before comparing days
+            if day == q.day:
+                q.used = max(q.used, min(used, q.limit))
+
     def quota_snapshot(self) -> dict[str, dict[str, int]]:
         return {m: {"rpd_remaining": q.remaining(), "rpd_used": q.used} for m, q in self._rpd.items()}
 
