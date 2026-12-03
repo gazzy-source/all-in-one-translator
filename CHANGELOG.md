@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+* Gemini requests are counted by cause (group messages, quoted replies, batched languages, media, inline,
+  private chat) and by attempt (first, second try on a slow answer, retry on the other model, reserve).
+  `/status` shows the split and the log records it every 30 minutes (counts only). Measurement for cutting
+  requests per message: on 2026-12-03 the free daily quota ran out at 4:22 PM IST after about 2,000
+  requests for 404 messages (about 5 per message, for 2.8 reading languages on average). No routing change.
+
 * Help reorganised around what readers come to do. The first screen shows your reading language and whether
   group translations are on, with one-tap Change my language and Recent translations. Each topic appears
   once: How It Works, Something's Wrong (a checklist of what a reader can fix, admin checks separate),

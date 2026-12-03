@@ -271,8 +271,15 @@ class App:
                 return
 
     async def _maintenance(self) -> None:
+        logged: dict[str, int] = {}
         while True:
             await asyncio.sleep(self.s.failure_digest_minutes * 60)
+            if self.gemini is not None:  # counts only: where Gemini's daily requests went since the last line
+                now = dict(self.gemini.requests)
+                delta = {k: v - logged.get(k, 0) for k, v in now.items() if v - logged.get(k, 0)}
+                if delta:
+                    log.info("gemini requests", extra={"by_cause": delta, "total": sum(delta.values())})
+                logged = now
             try:
                 await self.storage.cleanup(self.s.message_map_retention_h * 3600, self.s.cache_ttl_days * 86400)
                 await self._flush_digest()

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
+from typing import Any
 
 from tests.conftest import FakeProvider
 from translator_bot.detect import Detection, Verdict
@@ -288,3 +289,27 @@ async def test_prefetch_does_not_cache_a_target_named_as_the_source() -> None:
 
     g.translate = labelled  # type: ignore[method-assign]
     assert await o.prefetch(items, scope="-1") == 1  # Spanish cached; English left to its own request
+
+
+async def test_requests_are_labelled_with_their_cause() -> None:
+    from translator_bot.orchestrator import Orchestrator
+    from translator_bot.providers.base import REQUEST_PURPOSE
+
+    seen: list[str] = []
+    gem = FakeProvider("gemini")
+    original = gem.translate
+
+    async def spy(job: TranslationJob, *, quality: bool, timeout: float) -> Any:
+        seen.append(REQUEST_PURPOSE.get())
+        return await original(job, quality=quality, timeout=timeout)
+
+    gem.translate = spy  # type: ignore[method-assign]
+    orch = Orchestrator({"gemini": gem}, Metrics())
+    await orch.translate(TranslationJob("hola amigos", "en"), None, purpose="inline")
+    token = REQUEST_PURPOSE.set("reply_context")
+    try:
+        await orch.translate(TranslationJob("buenas noches", "en"), None)
+    finally:
+        REQUEST_PURPOSE.reset(token)
+    await orch.translate(TranslationJob("hasta luego", "en"), None)
+    assert seen == ["inline", "reply_context", "group"] and REQUEST_PURPOSE.get() == "other"

@@ -90,6 +90,30 @@ def digest_text(counts: Mapping[tuple[int, str], int], titles: Mapping[int, str]
     return "\n".join(lines)
 
 
+CAUSES = {"group": "group messages", "reply_context": "quoted replies", "languages_batch": "batched languages",
+          "media": "media", "ocr": "text in media", "inline": "inline", "private": "private chat", "other": "other"}
+EXTRA = {"hedge": "second try on a slow answer", "retry": "retry on the other model", "reserve": "reserve model"}
+
+
+def gemini_requests_line(requests: Mapping[str, int]) -> str:
+    """Where Gemini's daily requests go, largest first (counts only)."""
+    total = sum(requests.values())
+    if not total:
+        return ""
+    by_cause: dict[str, int] = {}
+    extra: dict[str, int] = {}
+    for key, n in requests.items():
+        cause, _, sent_as = key.rpartition(".")
+        by_cause[cause] = by_cause.get(cause, 0) + n
+        if sent_as != "first":
+            extra[sent_as] = extra.get(sent_as, 0) + n
+    parts = ", ".join(f"{CAUSES.get(c, c)} {pct(n, total)}" for c, n in sorted(by_cause.items(), key=lambda x: -x[1]))
+    line = f"{total:,} requests: {parts}"
+    if extra:
+        line += " (incl. " + ", ".join(f"{EXTRA.get(k, k)} {pct(v, total)}" for k, v in extra.items()) + ")"
+    return line
+
+
 # -- server load ---------------------------------------------------------------------------------------
 
 CPU_BUSY, MEMORY_BUSY = 50.0, 10.0  # % of the last minute spent waiting for CPU / fully stalled on memory
@@ -141,6 +165,7 @@ class StatusInputs:
     queues: tuple[int, int] | None = None  # (text, media) waiting now
     pressure: Mapping[str, float] | None = None
     digest_minutes: int = 30
+    gemini_requests: Mapping[str, int] | None = None  # "<cause>.<first|hedge|retry|reserve>" -> requests sent
 
 
 def render_status(i: StatusInputs) -> str:
@@ -206,6 +231,8 @@ def render_status(i: StatusInputs) -> str:
         if n("prefetch.calls"):
             detail.append(f"{n('prefetch.calls'):,} batched requests covered {n('prefetch.cached'):,} translations")
         out.append("   " + " · ".join(detail))
+        if line := gemini_requests_line(i.gemini_requests or {}):
+            out.append("   " + line)
     if i.deepl_chars:
         used, limit = i.deepl_chars
         line = f"DeepL: {used:,} of {limit:,} characters this month ({pct(used, limit)})"

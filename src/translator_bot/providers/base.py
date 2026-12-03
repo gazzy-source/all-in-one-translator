@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Literal, Protocol, runtime_checkable
@@ -57,6 +58,11 @@ class VisionResult:
     latency_ms: float = 0.0
     input_tokens: int = 0
     output_tokens: int = 0
+
+
+# Why a provider request is being made (group message, reply context, media, ...). Set by callers for the
+# duration of a call; providers only read it to count requests by cause. Never carries message text.
+REQUEST_PURPOSE: ContextVar[str] = ContextVar("request_purpose", default="other")
 
 
 class ErrorKind(Enum):

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import collections
 import copy
 import json
 import logging
@@ -28,6 +29,7 @@ from translator_bot.prompts import (
     vision_user_text,
 )
 from translator_bot.providers.base import (
+    REQUEST_PURPOSE,
     ErrorKind,
     ProviderError,
     TranslationJob,
@@ -111,6 +113,8 @@ class GeminiProvider:
         self._store = store
         self.hedge_s = hedge_s  # 0 = off
         self.hedged = 0  # requests that also asked the other model (observability)
+        # requests actually sent, by "<purpose>.<sent_as>" (sent_as: first | hedge | retry | reserve)
+        self.requests: collections.Counter[str] = collections.Counter()
         models = {fast_model, quality_model, vision_model} | {m for m in (self.fallback_model, self.reserve_model) if m}
         self._rpm = {m: SlidingWindowLimiter(rpm, 60.0) for m in models}
         self._rpd = {m: DailyQuota(rpd, day_fn=pacific_today) for m in models}  # Google resets at Pacific midnight
@@ -140,7 +144,8 @@ class GeminiProvider:
             return await self._generate_pair(model, body, timeout, max_wait, hedge_s)
         alt = self.fallback_model if model != self.fallback_model else self.quality_model
         if not any(self.available(m) for m in {model, alt} if m) and self.available(reserve):
-            return reserve, await self._generate_one(reserve, copy.deepcopy(body), timeout, max_wait)
+            return reserve, await self._generate_one(reserve, copy.deepcopy(body), timeout, max_wait,
+                                                     sent_as="reserve")
         t0 = time.monotonic()
         try:
             return await self._generate_pair(model, body, timeout, max_wait, hedge_s)
@@ -149,7 +154,7 @@ class GeminiProvider:
             if err.kind not in (ErrorKind.QUOTA, ErrorKind.RATE_LIMITED) or remaining < 2.0:
                 raise
             return reserve, await self._generate_one(reserve, copy.deepcopy(body), remaining,
-                                                     max_wait=min(1.0, remaining / 3))
+                                                     max_wait=min(1.0, remaining / 3), sent_as="reserve")
 
     async def _generate_pair(self, model: str, body: dict[str, Any], timeout: float, max_wait: float,
                              hedge_s: float | None = None) -> tuple[str, dict[str, Any]]:
@@ -175,7 +180,8 @@ class GeminiProvider:
                 if not done and self.available(alt):
                     self.hedged += 1
                     second = asyncio.ensure_future(
-                        self._generate_one(alt, copy.deepcopy(body), timeout - (time.monotonic() - t0), 0.0))
+                        self._generate_one(alt, copy.deepcopy(body), timeout - (time.monotonic() - t0), 0.0,
+                                           sent_as="hedge"))
                     return await _first_success({primary: model, second: alt})
             try:
                 return model, await primary
@@ -186,19 +192,20 @@ class GeminiProvider:
                 if alt is None or not retry or remaining < 2.0:
                     raise
                 return alt, await self._generate_one(alt, copy.deepcopy(body), remaining,
-                                                     max_wait=min(1.0, remaining / 3))
+                                                     max_wait=min(1.0, remaining / 3), sent_as="retry")
         finally:
             if not primary.done():
                 primary.cancel()
 
     async def _generate_one(self, model: str, body: dict[str, Any], timeout: float,
-                            max_wait: float) -> dict[str, Any]:
+                            max_wait: float, sent_as: str = "first") -> dict[str, Any]:
         if self._rpd[model].remaining() <= 0:
             raise ProviderError(ErrorKind.QUOTA, self.name, f"local daily cap reached for {model}")
         if not await self._rpm[model].acquire(max_wait=max_wait):
             raise ProviderError(ErrorKind.RATE_LIMITED, self.name, f"local RPM cap for {model}",
                                 retry_after=self._rpm[model].wait_time())
         self._rpd[model].consume()
+        self.requests[f"{REQUEST_PURPOSE.get()}.{sent_as}"] += 1
         gen = body.setdefault("generationConfig", {})
         if model in self._no_thinking:
             gen.pop("thinkingConfig", None)
@@ -416,8 +423,12 @@ class GeminiProvider:
         }
         t0 = time.perf_counter()
         # vision calls are slower (images/audio): hedge later
-        used, data = await self._generate(model, body, timeout, max_wait=3.0, hedge_s=self.hedge_s * 2,
-                                          reserve_ok=False)  # reserve reading of images is unmeasured
+        token = REQUEST_PURPOSE.set("media")
+        try:
+            used, data = await self._generate(model, body, timeout, max_wait=3.0, hedge_s=self.hedge_s * 2,
+                                              reserve_ok=False)  # reserve reading of images is unmeasured
+        finally:
+            REQUEST_PURPOSE.reset(token)
         obj, tin, tout = self._extract_json(data, self.name)
         try:
             src = str(obj.get("source_language") or "").strip().lower() or None
