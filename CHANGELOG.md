@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* Quota notices ("Gemini's free daily quota is used up", DeepL monthly) are sent once per quota period even
+  across restarts. Before, each deploy or restart after the quota ran out repeated the notice. No migration:
+  stored as counts in `provider_usage` (provider `notice`).
+
 * Translation no longer waits for delivery. Each finished translation goes to the reader's outbox and the
   worker moves straight on to the next message; a busy group serves its readers in arrival order, and
   everything waiting for one reader leaves as one message when their turn comes (inside the same send

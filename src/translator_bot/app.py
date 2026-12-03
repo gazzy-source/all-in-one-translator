@@ -137,6 +137,8 @@ class App:
             self.providers["gemini"] = self.gemini
             # A restart must not forget requests already spent today (Google's day runs to Pacific midnight).
             self.gemini.restore_usage(await self.storage.load_daily_usage("gemini"))
+        # Quota notices already sent this period stay sent across restarts (stored as counts: kind, period, 1).
+        self.quota_watch.restore(await self.storage.load_daily_usage("notice"))
         if self.s.deepl_api_key and self._injected_providers is None:
             self.deepl = DeepLProvider(self.s.deepl_api_key.get_secret_value(), rpm=self.s.deepl_rpm,
                                        monthly_char_budget=self.s.deepl_monthly_char_budget)
@@ -268,8 +270,10 @@ class App:
                 reported_shed = shed
                 next_notice = now + (900 if dropped else 3600)
             await self._save_usage()
-            for notice in self.quota_watch.pending(self.gemini, self.deepl):
-                await self.notify_owners(notice)
+            if notices := self.quota_watch.pending(self.gemini, self.deepl):
+                await self.storage.save_daily_usage("notice", self.quota_watch.state())
+                for notice in notices:
+                    await self.notify_owners(notice)
             strikes = 0 if h["ok"] else strikes + 1
             if strikes >= 2:
                 problems = h["problems"]
