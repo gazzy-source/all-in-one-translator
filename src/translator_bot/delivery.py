@@ -421,12 +421,17 @@ class Deliverer:
         if self._pending.get(key) is task:
             del self._pending[key]
 
-    async def _sent_or_settled(self, d: Delivery, r: Recipient) -> None:
+    async def _sent_or_settled(self, d: Delivery, r: Recipient) -> bool:
         """Wait until any queued translation of these originals for this reader has been sent (or failed), so
-        an edit edits it instead of arriving next to it."""
+        an edit edits it instead of arriving next to it. False when the reader lost access during that wait."""
         waits = [t for mid in d.message_ids if (t := self._pending.get((d.chat_id, mid, r.user_id))) is not None]
-        if waits:
-            await asyncio.wait(waits, timeout=self.max_hold_s + 15)
+        if not waits:
+            return True
+        await asyncio.wait(waits, timeout=self.max_hold_s + 15)
+        if self.recheck is not None and not await self.recheck(d.chat_id, r.user_id, d.target_lang):
+            self.metrics.inc("delivery.dropped_ineligible")
+            return False
+        return True
 
     async def _append_to_bubble(self, d: Delivery, r: Recipient, view: Delivery, addition: str | None = None,
                                 ids: list[int] | None = None) -> bool:
@@ -712,7 +717,8 @@ class Deliverer:
 
     async def update(self, d: Delivery, recipients: list[Recipient], *, show_original: bool = False) -> None:
         """Message edited: edit existing ephemeral translations in place; send new ones where none exist."""
-        await asyncio.gather(*(self._sent_or_settled(d, r) for r in recipients))
+        still = await asyncio.gather(*(self._sent_or_settled(d, r) for r in recipients))
+        recipients = [r for r, ok in zip(recipients, still, strict=True) if ok]
         existing = {row["recipient_id"]: row for mid in d.message_ids
                     for row in await self.storage.deliveries_for(d.chat_id, mid)}
         tasks = []

@@ -201,3 +201,25 @@ async def test_a_reader_who_lost_access_while_waiting_gets_nothing(storage: Stor
     await drain_deliveries(5.0)
     assert not t.sends and asked == [(CHAT, READER, "en")]
     assert metrics.counters["delivery.dropped_ineligible"] == 1
+
+
+async def test_an_edit_that_waited_for_its_original_is_not_sent_to_a_reader_who_lost_access(
+        storage: Storage) -> None:
+    t, metrics = GatedTransport(), Metrics()
+    dl = Deliverer(t, storage, metrics)
+    allowed = True
+
+    async def recheck(chat: int, user: int, lang: str) -> bool:
+        return allowed
+
+    dl.recheck = recheck
+    await dl.deliver(msg(1, "hello", 7, "Sara"), [reader()])  # gate closed: still queued
+    edit = asyncio.create_task(dl.update(
+        Delivery(CHAT, "Group", None, [1], "Sara", "fa", "en", "hello there", sender_id=7, edited=True), [reader()]))
+    await asyncio.sleep(0.01)
+    allowed = False  # access revoked while the edit waited for its original
+    t.gate.set()
+    await edit
+    await drain_deliveries(5.0)
+    assert [s["text"] for s in t.sends] == ["hello"] and not t.edits
+    assert metrics.counters["delivery.dropped_ineligible"] == 1
