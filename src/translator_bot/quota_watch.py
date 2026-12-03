@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import time
+from collections import deque
 from typing import Protocol
 
-from translator_bot.resilience import pacific_today
+from translator_bot.resilience import pacific_today, seconds_until_pacific_midnight
 
 LOW = 0.10  # warn when 10% or less is left
+PACE_WINDOW_S = 3600.0  # the pace is the last hour's requests...
+PACE_MIN_S = 1800.0  # ...measured over at least 30 minutes
+PACE_MARGIN_S = 3600.0  # warn only when the quota would run out at least an hour before it resets
 
 
 class _GeminiQuota(Protocol):
@@ -43,6 +47,21 @@ def _gemini(g: _GeminiQuota, has_deepl: bool) -> tuple[str, str] | None:
     return None
 
 
+def _text_usage(g: _GeminiQuota) -> tuple[int, int] | None:
+    snap = g.quota_snapshot()
+    text_models = [m for m in dict.fromkeys((g.fast_model, g.fallback_model, g.reserve_model)) if m and m in snap]
+    if not text_models:
+        return None
+    left = sum(snap[m]["rpd_remaining"] for m in text_models)
+    return left, left + sum(snap[m]["rpd_used"] for m in text_models)
+
+
+def _duration(seconds: float) -> str:
+    minutes = max(1, round(seconds / 600) * 10)  # to the nearest 10 minutes
+    h, m = divmod(minutes, 60)
+    return f"{h} h {m} min" if h and m else f"{h} h" if h else f"{m} min"
+
+
 def _deepl(d: _DeepLUsage) -> tuple[str, str] | None:
     if not d.char_limit:
         return None
@@ -60,11 +79,40 @@ def _deepl(d: _DeepLUsage) -> tuple[str, str] | None:
 class QuotaWatch:
     def __init__(self) -> None:
         self._sent: set[str] = set()
+        self._samples: deque[tuple[float, str, int]] = deque()  # (monotonic, Pacific day, text requests left)
 
-    def pending(self, gemini: _GeminiQuota | None, deepl: _DeepLUsage | None) -> list[str]:
+    def _pace(self, g: _GeminiQuota, now: float) -> tuple[str, str] | None:
+        """Early warning: at the last hour's pace, the quota runs out well before it resets (owners can act -
+        e.g. pause a busy group - instead of hearing only once translations have stopped)."""
+        usage = _text_usage(g)
+        if usage is None:
+            return None
+        left, total = usage
+        day = pacific_today()
+        self._samples.append((now, day, left))
+        while self._samples and (now - self._samples[0][0] > PACE_WINDOW_S or self._samples[0][1] != day):
+            self._samples.popleft()
+        then, _, left_then = self._samples[0]
+        if now - then < PACE_MIN_S or left <= 0 or not total or left / total <= LOW:
+            return None  # too little history, or the out / almost-out notices already cover it
+        per_s = (left_then - left) / (now - then)
+        if per_s <= 0:
+            return None
+        runs_out, resets = left / per_s, seconds_until_pacific_midnight()
+        if runs_out > resets - PACE_MARGIN_S:
+            return None
+        return (f"gemini-pace:{day}", f"📉 At the current pace Gemini's free daily quota runs out in about "
+                f"{_duration(runs_out)} ({left:,} of {total:,} requests left, about {round(per_s * 3600):,} an "
+                f"hour). It resets in {_duration(resets)}; after it runs out, slang, romanized chat and media may "
+                "go untranslated. Check /status.")
+
+    def pending(self, gemini: _GeminiQuota | None, deepl: _DeepLUsage | None, *,
+                now: float | None = None) -> list[str]:
         """Notices not yet sent for the current quota period (each one at most once)."""
         out = []
-        for found in (_gemini(gemini, deepl is not None) if gemini else None, _deepl(deepl) if deepl else None):
+        pace = self._pace(gemini, time.monotonic() if now is None else now) if gemini else None
+        for found in (_gemini(gemini, deepl is not None) if gemini else None, pace,
+                      _deepl(deepl) if deepl else None):
             if found and found[0] not in self._sent:
                 self._sent.add(found[0])
                 out.append(found[1])
