@@ -73,6 +73,9 @@ class SetupReport:
 
 
 class App:
+    # Docker stops the container 30 s after SIGTERM (stop_grace_period); leave a few seconds to save and close.
+    SHUTDOWN_BUDGET_S = 24.0
+
     def __init__(self, settings: Settings, *, session: BaseSession | None = None,
                  providers: dict[str, TranslationProvider] | None = None,
                  detector: LanguageDetector | None = None, vision: VisionProvider | None = None) -> None:
@@ -217,6 +220,7 @@ class App:
                 "guard_blocked": self.guard.blocked}
 
     async def stop(self) -> None:
+        deadline = time.monotonic() + self.SHUTDOWN_BUDGET_S
         for t in self._tasks:
             t.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
@@ -224,7 +228,9 @@ class App:
             await self.pipeline.stop()
         # Sends still in flight (outboxes included) must record before the DB closes; what can't be sent in time
         # is counted, never lost silently.
-        if unsent := await drain_deliveries(10.0, cancel_rest=True):
+        # Queued translations get whatever is left of the shutdown budget (was a fixed 10 s): outboxes hold a
+        # reader's translations for up to 45 s, and every one sent here is one a restart doesn't lose.
+        if unsent := await drain_deliveries(max(3.0, deadline - time.monotonic()), cancel_rest=True):
             log.warning("stopped with queued translations unsent", extra={"count": unsent})
         await self._save_usage()
         await self._flush_digest()

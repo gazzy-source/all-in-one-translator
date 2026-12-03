@@ -109,8 +109,8 @@ class Pipeline:
         for t in list(self._bg):
             t.cancel()
         await self.bursts.flush_all()
-        await self.text_lane.stop()
-        await self.media_lane.stop()
+        # in parallel: the two lanes used to drain one after the other (up to 20 s of Docker's 30 s grace)
+        await asyncio.gather(self.text_lane.stop(), self.media_lane.stop())
 
     # -- chat config (cached 30s) ----------------------------------------------------------------
     async def chat(self, msg: Message) -> Chat:

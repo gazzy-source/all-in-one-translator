@@ -1288,3 +1288,23 @@ async def test_gemini_daily_usage_is_restored_from_the_database_on_start(tmp_pat
         assert (await stored.load_daily_usage("gemini"))["fast-m"][1] == 37
     finally:
         await stored.close()
+
+
+async def test_shutdown_gives_queued_translations_the_rest_of_the_budget(
+        tmp_path: Path, detector: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Restarts lose fewer translations: the outbox drain gets what's left of the shutdown budget (was 10 s)."""
+    import translator_bot.app as app_mod
+
+    tg = FakeTelegram(members={GROUP_ID: {OWNER, BOT_ID}}, admins={GROUP_ID})
+    app = App(make_settings(tmp_path), session=FakeSession(tg), providers={"gemini": FakeProvider("gemini")},
+              detector=detector)
+    await app.start()
+    given: list[float] = []
+
+    async def fake_drain(timeout: float, *, cancel_rest: bool = False) -> int:
+        given.append(timeout)
+        return 0
+
+    monkeypatch.setattr(app_mod, "drain_deliveries", fake_drain)
+    await app.stop()
+    assert given and given[0] > App.SHUTDOWN_BUDGET_S - 5
