@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* Restarts lose fewer queued translations: on shutdown the two translation lanes drain in parallel (was one
+  after the other, up to 20 s) and the reader outboxes get the rest of a 24 s budget (was a fixed 10 s), inside
+  Docker's 30 s stop grace period.
+
 * Quota notices ("Gemini's free daily quota is used up", DeepL monthly) are sent once per quota period even
   across restarts. Before, each deploy or restart after the quota ran out repeated the notice. No migration:
   stored as counts in `provider_usage` (provider `notice`).
