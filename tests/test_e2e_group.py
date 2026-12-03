@@ -36,6 +36,7 @@ from tests.conftest import (
 )
 from translator_bot.app import App
 from translator_bot.config import Settings
+from translator_bot.delivery import _inflight as delivery_tasks
 from translator_bot.handlers import build_routers
 
 
@@ -62,7 +63,8 @@ class Harness:
         await asyncio.sleep(0.01)
         while time.monotonic() < deadline:
             if p.text_lane.size == 0 and p.text_lane.inflight == 0 and p.media_lane.size == 0 \
-                    and p.media_lane.inflight == 0 and not p.bursts._pending and not p.bursts._flushing:
+                    and p.media_lane.inflight == 0 and not p.bursts._pending and not p.bursts._flushing \
+                    and not delivery_tasks:  # queued (outbox) translations sent too
                 return
             await asyncio.sleep(0.01)
         raise AssertionError("pipeline did not become idle")

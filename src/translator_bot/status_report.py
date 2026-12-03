@@ -283,7 +283,9 @@ def render_status(i: StatusInputs) -> str:
     # Speed
     out += ["", "⏱ <b>Speed</b>"]
     if t := timing(lat.get("pipeline_text_ms")):
-        out.append(f"Message → translation sent: {t}")
+        out.append(f"Message → translation ready: {t}")
+    if t := timing(lat.get("reader_wait_ms")):
+        out.append(f"Message → reader sees it: {t}")
     qw = lat.get("queue_wait_ms.text") or {}
     if qw.get("n"):
         out.append(f"Waiting in queue: median {secs(qw['p50'])}, longest {secs(qw['max'])}")

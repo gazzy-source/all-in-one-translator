@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+* Translation no longer waits for delivery. Each finished translation goes to the reader's outbox and the
+  worker moves straight on to the next message; a busy group serves its readers in arrival order, and
+  everything waiting for one reader leaves as one message when their turn comes (inside the same send
+  budgets). A translation that waited is sent only if the reader is still approved, a member, not paused
+  and reading that language. Edits wait for their original to be sent. `/status` adds "Message → reader
+  sees it". Replay of the 2026-12-03 peak (272 messages, 15,326 translations): held back 765 → 0, median
+  5.3 s → 4.5 s, 95th percentile 40.2 s → 19.4 s; quiet traffic unchanged. A restart drops what is still
+  queued (counted in the log), so deploy in a quiet hour.
+
 * Gemini's daily request count survives restarts (database migration 6, counts only). Before, every deploy
   or restart reset it to zero, so the bot could spend a quota Google had already counted that day.
 

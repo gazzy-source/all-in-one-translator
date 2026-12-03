@@ -70,6 +70,14 @@ split only at Telegram's length limit). Without waiting there is nothing to join
 unchanged. If the shared reservation fails, translations that joined in the second half of the wait get one
 reservation of their own; the rest fail to `/recent` as before.
 
+Text deliveries are queued, not awaited (`Deliverer.deliver` returns once the per-reader work is scheduled),
+so translation workers never block on send budgets. A group's readers take the group budget in FIFO order
+(`TelegramTransport._group_turns`), and an outbox item waits at most `max_hold_s` (45 s) before failing to
+`/recent`. Anything that waited over 2 s is re-checked at send time (`Pipeline.still_reading`: one resolver
+pass per group per 5 s); a reader who lost access, paused or changed language gets nothing. Edits of an
+original still in an outbox wait for it (`Deliverer._pending`). Media and edits are still awaited. On
+shutdown, `drain_deliveries(10, cancel_rest=True)` waits for queued sends and logs how many were dropped.
+
 | Module | Responsibility |
 |---|---|
 | `config.py` | Env/.env settings, validated at startup with actionable errors |

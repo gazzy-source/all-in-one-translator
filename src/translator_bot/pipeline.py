@@ -59,6 +59,7 @@ class UnitMeta:
     append_after: int | None = None  # exact preceding original; never merge out-of-order translations
     arrival_context: tuple[ContextLine, ...] | None = None
     parent_id: int | None = None
+    arrived: float = field(default_factory=time.monotonic)  # when the (first) original reached the bot
 
 
 @dataclass(slots=True)
@@ -89,6 +90,7 @@ class Pipeline:
         self.bursts = BurstCoalescer(self._on_burst, window=burst_window)
         self.edit_memory_s = edit_memory_s
         self._units: OrderedDict[tuple[int, int], UnitRecord] = OrderedDict()  # (chat, msg) -> unit
+        self._readers_now: dict[int, tuple[float, dict[int, str]]] = {}  # chat -> (when, {reader: language})
         self._locks: dict[tuple[int, int], asyncio.Lock] = defaultdict(asyncio.Lock)
         # Successful per-message readings can be reused while both the file and its caption hint match.
         self._media_memo: OrderedDict[tuple[int, int], tuple[float, str, str, MediaText]] = OrderedDict()
@@ -573,6 +575,16 @@ class Pipeline:
         self.metrics.inc("skip.reader_reads_source", len(rs) - len(kept))
         return kept
 
+    async def still_reading(self, chat_id: int, user_id: int, lang: str) -> bool:
+        """Right before a queued translation is sent: is this reader still approved, a member, not paused or
+        muted, and still reading `lang`? One resolver pass per group serves every check for 5 seconds."""
+        now = time.monotonic()
+        cached = self._readers_now.get(chat_id)
+        if cached is None or now - cached[0] > 5.0:
+            readers = {r.user_id: r.lang for r in await self.resolver.resolve(chat_id, None)}
+            cached = self._readers_now[chat_id] = (now, readers)
+        return cached[1].get(user_id) == lang
+
     async def _current_readers(self, meta: UnitMeta, lang: str, rs: list[Recipient]) -> list[Recipient]:
         # Provider calls may take seconds: revocation, pause, or a changed language during that wait
         # must take effect before delivery. Never add readers who weren't in the original request.
@@ -656,7 +668,8 @@ class Pipeline:
             d = Delivery(meta.chat_id, meta.chat_title, meta.thread_id, [i.message_id for i in items],
                          meta.sender_name, src, lang, translation, "text", plain, edited,
                          show_sender=bool(meta.settings.get("show_sender")), sender_id=meta.sender_id,
-                         append_after=meta.append_after if not edited else None, parent_excerpt=parent)
+                         append_after=meta.append_after if not edited else None, parent_excerpt=parent,
+                         arrived=meta.arrived)
             if edited and not fresh:
                 await self.deliverer.update(d, rs, show_original=bool(meta.settings.get("show_original")))
             else:  # new message, or an edit that must not overwrite a burst's shared ephemeral

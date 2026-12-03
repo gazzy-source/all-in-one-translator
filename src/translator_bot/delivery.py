@@ -7,6 +7,7 @@ fails, the only fallback is a private chat message to a recipient who explicitly
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import html
 import logging
@@ -71,25 +72,38 @@ class TelegramTransport:
         self._per_chat = KeyedLimiter(chat_per_min, 60.0)
         self._per_reader = KeyedLimiter(reader_per_min, 60.0)
         self._granted: dict[tuple[int, int], float] = {}
+        # One queue per group: sends waiting for a group's budget are served in arrival order. Before, every
+        # waiter slept and retried, so some readers got two turns while others timed out (live 2026-12-03:
+        # 108 readers sharing 6 sends/s).
+        self._group_turns: dict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
 
-    async def acquire(self, chat_id: int, user_id: int) -> None:
+    async def acquire(self, chat_id: int, user_id: int, *, max_wait: float | None = None) -> None:
         """Wait for a send slot for this reader in this group and hold it for the next send or edit to them.
         The caller decides what to send only once the slot is granted (Deliverer merges what queued meanwhile)."""
-        await self._limit(chat_id, user_id)
+        await self._limit(chat_id, user_id, max_wait=max_wait)
         self._granted[(chat_id, user_id)] = time.monotonic()
+
+    def release(self, chat_id: int, user_id: int) -> None:
+        """A reserved slot that won't be used (the reader is no longer eligible) must not skip a later wait."""
+        self._granted.pop((chat_id, user_id), None)
 
     async def _limit_or_grant(self, chat_id: int, user_id: int) -> None:
         granted = self._granted.pop((chat_id, user_id), None)
         if granted is None or time.monotonic() - granted > 5.0:  # an unused, stale slot is not reused
             await self._limit(chat_id, user_id)
 
-    async def _limit(self, chat_id: int | None = None, user_id: int | None = None) -> None:
-        deadline = time.monotonic() + self.max_wait_s
+    async def _limit(self, chat_id: int | None = None, user_id: int | None = None, *,
+                     max_wait: float | None = None) -> None:
+        limit = self.max_wait_s if max_wait is None else max_wait
+        deadline = time.monotonic() + limit
         # What last made this send wait. A send held by a busy group's budget can run out of time while queued
         # for the next turn; that is still the group's limit, not the bot-wide pace.
-        blocked_by = "global send limit"
+        # Waiting in a group's queue behind its other readers is that group's limit.
+        blocked_by = "global send limit" if chat_id is None else "chat send limit"
         try:
-            async with asyncio.timeout(self.max_wait_s):
+            async with asyncio.timeout(limit), (
+                    self._group_turns[chat_id] if chat_id is not None else contextlib.nullcontext()):
+                blocked_by = "global send limit"  # our turn in the group: from here only budgets/pace hold us
                 while True:
                     async with self._turn:
                         spacing = self._next_send - time.monotonic()
@@ -211,6 +225,7 @@ class Delivery:
     sender_id: int | None = None
     append_after: int | None = None  # exact preceding original in this sender's run
     parent_excerpt: str | None = None
+    arrived: float | None = None  # time.monotonic() when the original reached the bot
 
 
 @dataclass(slots=True)
@@ -340,10 +355,17 @@ async def _finish(coros: Iterable[Coroutine[Any, Any, None]]) -> None:
     await asyncio.gather(*(asyncio.shield(t) for t in tasks), return_exceptions=True)
 
 
-async def drain_deliveries(timeout: float) -> None:
-    """Shutdown: wait for shielded per-recipient sends that outlived their (cancelled) jobs."""
+async def drain_deliveries(timeout: float, *, cancel_rest: bool = False) -> int:
+    """Shutdown: wait for per-reader sends still in flight (outboxes included). With cancel_rest, whatever is
+    still waiting afterwards is cancelled and recorded as held back. Returns how many were cancelled."""
     if _inflight:
         await asyncio.wait(set(_inflight), timeout=timeout)
+    rest = [t for t in _inflight if not t.done()]
+    if cancel_rest and rest:
+        for t in rest:
+            t.cancel()
+        await asyncio.gather(*rest, return_exceptions=True)
+    return len(rest) if cancel_rest else 0
 
 
 class Deliverer:
@@ -359,6 +381,12 @@ class Deliverer:
         self._locks: WeakValueDictionary[tuple[int, int | None, int], asyncio.Lock] = WeakValueDictionary()
         self._waiting: dict[tuple[int, int | None, int], _Waiting] = {}
         self.bot_username = ""  # set at startup; the language notice links to the private chat
+        # Outbox: text translations are queued per reader and sent when the group's fair turn comes, so
+        # translation workers never wait for Telegram. A reader's queue waits at most max_hold_s for a turn.
+        self.max_hold_s = 45.0
+        # Re-checks a reader right before a send that waited (revoked, left, paused, muted, changed language).
+        self.recheck: Callable[[int, int, str], Awaitable[bool]] | None = None
+        self._pending: dict[tuple[int, int, int], asyncio.Future[None]] = {}  # (chat, message, reader) unsent
 
     def _lock(self, d: Delivery, r: Recipient) -> asyncio.Lock:
         key = (d.chat_id, d.thread_id, r.user_id)
@@ -369,8 +397,41 @@ class Deliverer:
         return lock
 
     async def deliver(self, d: Delivery, recipients: list[Recipient], *, show_original: bool = False) -> None:
-        """Deliver to every recipient concurrently; one recipient's failure never affects another."""
-        await _finish(self._deliver_one(d, r, show_original) for r in recipients)
+        """Deliver to every recipient concurrently; one recipient's failure never affects another.
+
+        Text goes to each reader's outbox and this returns at once (the send happens on the group's next fair
+        turn); media and edits are delivered before returning, as before."""
+        if not (self._outbox and d.kind == "text" and not d.edited):
+            await _finish(self._deliver_one(d, r, show_original) for r in recipients)
+            return
+        for r in recipients:
+            task = asyncio.ensure_future(self._deliver_one(d, r, show_original))
+            _inflight.add(task)
+            task.add_done_callback(_inflight.discard)
+            for mid in d.message_ids:
+                key = (d.chat_id, mid, r.user_id)
+                self._pending[key] = task
+                task.add_done_callback(functools.partial(self._unpend, key))
+
+    @property
+    def _outbox(self) -> bool:
+        return hasattr(self.transport, "acquire")
+
+    def _unpend(self, key: tuple[int, int, int], task: asyncio.Future[None]) -> None:
+        if self._pending.get(key) is task:
+            del self._pending[key]
+
+    async def _sent_or_settled(self, d: Delivery, r: Recipient) -> bool:
+        """Wait until any queued translation of these originals for this reader has been sent (or failed), so
+        an edit edits it instead of arriving next to it. False when the reader lost access during that wait."""
+        waits = [t for mid in d.message_ids if (t := self._pending.get((d.chat_id, mid, r.user_id))) is not None]
+        if not waits:
+            return True
+        await asyncio.wait(waits, timeout=self.max_hold_s + 15)
+        if self.recheck is not None and not await self.recheck(d.chat_id, r.user_id, d.target_lang):
+            self.metrics.inc("delivery.dropped_ineligible")
+            return False
+        return True
 
     async def _append_to_bubble(self, d: Delivery, r: Recipient, view: Delivery, addition: str | None = None,
                                 ids: list[int] | None = None) -> bool:
@@ -409,7 +470,13 @@ class Deliverer:
             await self.storage.record_delivery(d.chat_id, mid, r.user_id, channel="ephemeral", status="sent",
                                                lang=d.target_lang, ephemeral_id=b.ephemeral_id)
         self.metrics.inc("delivered.appended")
+        self._observe_reader_wait(d)
         return True
+
+    def _observe_reader_wait(self, d: Delivery) -> None:
+        """Message reached the bot -> its translation reached the reader (the delay readers actually see)."""
+        if d.arrived is not None:
+            self.metrics.observe("reader_wait_ms", (time.monotonic() - d.arrived) * 1000)
 
     def _remember_bubble(self, d: Delivery, r: Recipient, eph_id: int, text: str) -> None:
         key = (d.chat_id, d.thread_id, r.user_id)
@@ -454,12 +521,12 @@ class Deliverer:
         try:
             async with self._lock(d, r):
                 try:
-                    await acquire(d.chat_id, r.user_id)
+                    await acquire(d.chat_id, r.user_id, max_wait=self.max_hold_s)
                 except DeliveryError as err:
                     self._close(key, box)
                     # Translations that joined late have not had their own wait yet: they get one more slot
                     # instead of failing with the first (never worse than each waiting alone, as before).
-                    young = time.monotonic() - getattr(self.transport, "max_wait_s", 20.0) / 2
+                    young = time.monotonic() - self.max_hold_s / 2
                     for it in box.items:
                         if it.done is not None and not it.retried and it.queued_at > young:
                             second_chance.append(it)
@@ -467,6 +534,15 @@ class Deliverer:
                             await self._failed(it.d, it.r, self._view(it), err)
                     return
                 self._close(key, box)  # from here on, newer translations wait for the next slot
+                waited = time.monotonic() - min(it.queued_at for it in box.items)
+                if (self.recheck is not None and waited > 2.0
+                        and not await self.recheck(d.chat_id, r.user_id, box.target_lang)):
+                    # Revoked, left, paused, muted or changed language while waiting: never send it.
+                    release = getattr(self.transport, "release", None)
+                    if release is not None:
+                        release(d.chat_id, r.user_id)
+                    self.metrics.inc("delivery.dropped_ineligible", len(box.items))
+                    return
                 if len(box.items) == 1:
                     await self._deliver_one_locked(d, r, show_original)
                 else:
@@ -550,6 +626,7 @@ class Deliverer:
             for it in group:
                 self._remember_delivery(it.d, it.r)
                 self.metrics.inc("delivered.ephemeral")
+                self._observe_reader_wait(it.d)
                 for mid in it.d.message_ids:
                     await self.storage.record_delivery(it.d.chat_id, mid, r.user_id, channel="ephemeral",
                                                        status="sent", lang=it.d.target_lang, ephemeral_id=eph_id)
@@ -576,6 +653,7 @@ class Deliverer:
         self._remember_delivery(d, r)
         self.metrics.inc("delivered.ephemeral")
         self.metrics.observe("delivery_ms", (time.perf_counter() - t0) * 1000)
+        self._observe_reader_wait(d)
         self._remember_bubble(view, r, eph_id, text)
         for mid in d.message_ids:
             await self.storage.record_delivery(d.chat_id, mid, r.user_id, channel="ephemeral", status="sent",
@@ -639,6 +717,8 @@ class Deliverer:
 
     async def update(self, d: Delivery, recipients: list[Recipient], *, show_original: bool = False) -> None:
         """Message edited: edit existing ephemeral translations in place; send new ones where none exist."""
+        still = await asyncio.gather(*(self._sent_or_settled(d, r) for r in recipients))
+        recipients = [r for r, ok in zip(recipients, still, strict=True) if ok]
         existing = {row["recipient_id"]: row for mid in d.message_ids
                     for row in await self.storage.deliveries_for(d.chat_id, mid)}
         tasks = []
