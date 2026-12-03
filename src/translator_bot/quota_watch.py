@@ -71,3 +71,15 @@ class QuotaWatch:
         if len(self._sent) > 400:
             self._sent = set(list(self._sent)[-100:])
         return out
+
+    def state(self) -> dict[str, tuple[str, int]]:
+        """Latest period each notice kind was sent for ({"gemini-out": ("2026-12-03", 1)}), to survive restarts:
+        before, every deploy after the quota ran out re-sent "Gemini's free daily quota is used up"."""
+        latest: dict[str, str] = {}
+        for key in self._sent:
+            kind, _, period = key.partition(":")
+            latest[kind] = max(latest.get(kind, period), period)
+        return {kind: (period, 1) for kind, period in latest.items()}
+
+    def restore(self, saved: dict[str, tuple[str, int]]) -> None:
+        self._sent.update(f"{kind}:{period}" for kind, (period, _) in saved.items())

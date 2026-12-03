@@ -47,3 +47,12 @@ def test_empty_optional_model_settings_mean_not_configured(tmp_path: object) -> 
     s = make_settings(Path(str(tmp_path)), GEMINI_RESERVE_MODEL="", GEMINI_FALLBACK_MODEL=" ")
     assert s.gemini_reserve_model is None and s.gemini_fallback_model is None
     assert make_settings(Path(str(tmp_path)), GEMINI_RESERVE_MODEL="m").gemini_reserve_model == "m"
+
+
+def test_a_restart_does_not_repeat_a_notice_already_sent_this_period() -> None:
+    before = QuotaWatch()
+    assert len(before.pending(gemini(0, 1000), None)) == 1
+    after = QuotaWatch()  # new process
+    after.restore(before.state())
+    assert after.pending(gemini(0, 1000), None) == []
+    assert set(before.state()) == {"gemini-out"}
