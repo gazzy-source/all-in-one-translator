@@ -171,6 +171,7 @@ class App:
                                  self.deliverer, self.context, self.metrics, self.media, bot_id=self.bot_id,
                                  burst_window=self.s.burst_window_ms / 1000)
         self.pipeline.start()
+        self.deliverer.recheck = self.pipeline.still_reading
         if not me.supports_inline_queries:
             log.warning("inline mode is disabled in BotFather (/setinline)")
         self._tasks.append(asyncio.create_task(self._maintenance(), name="maintenance"))
@@ -219,7 +220,10 @@ class App:
         await asyncio.gather(*self._tasks, return_exceptions=True)
         if self.pipeline:
             await self.pipeline.stop()
-        await drain_deliveries(10.0)  # shielded sends still in flight must record before the DB closes
+        # Sends still in flight (outboxes included) must record before the DB closes; what can't be sent in time
+        # is counted, never lost silently.
+        if unsent := await drain_deliveries(10.0, cancel_rest=True):
+            log.warning("stopped with queued translations unsent", extra={"count": unsent})
         await self._save_usage()
         await self._flush_digest()
         if self.media:

@@ -433,3 +433,25 @@ run failed 252 with every timing slower (median 29 s), consistent with a host st
 nine reruns failed 0, and late joiners now get a second slot so a shared failure cannot cut their wait.
 Full suite: 602 passed, 12 skipped; ruff, mypy, bandit clean.
 
+### Per-reader outbox — 2026-12-03 (local replay)
+
+Production 2026-12-03, peak hour 11 UTC: 628 messages, 821 translations held back, 7 messages rejected by a
+full translation queue, 11 timed out. Cause: each of the 4 workers waited ~18 s inside `deliver` for a
+108-reader group's send budget, so translation stalled behind delivery.
+
+Change: text deliveries go to per-reader outboxes in the background (FIFO per group, 45 s hold, eligibility
+re-check at send time, edits wait for their original). Budgets unchanged (25/s, 360/group/min, 60/reader/min).
+
+`bench_delivery_replay.py` now replays per-message arrival, sender and reader lists and measures arrival →
+reader per translation (held-back counted as 900 s); 4 workers, 1 s simulated translation, 5× compression.
+Pass rule fixed beforehand: quiet window unchanged; peak held back lower with p50/p95 no worse.
+
+| Window | Held back | p50 | p95 | Slowest delivered | API calls |
+|---|---|---|---|---|---|
+| Quiet 09:00–09:30 (32 msgs, 1,476 translations), before | 0 | 3.1 s | 7.7 s | 9.5 s | — |
+| Quiet, outbox | 0 | 3.2 s | 7.7 s | 9.4 s | — |
+| Peak 10:45–11:20 (272 msgs, 15,326 translations), before | 765 | 5.3 s | 40.2 s | 40.4 s | 10,063 |
+| Peak, outbox | 0 | 4.5 s | 19.4 s | 33.9 s | 9,948 |
+
+Full suite: 616 passed, 12 skipped; ruff, mypy, bandit clean. Deploy in 00:00–03:00 UTC: a restart drops
+queued translations (logged as "stopped with queued translations unsent").

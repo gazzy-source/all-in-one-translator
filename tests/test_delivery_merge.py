@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from translator_bot.delivery import Deliverer, Delivery, DeliveryError
+from translator_bot.delivery import Deliverer, Delivery, DeliveryError, drain_deliveries
 from translator_bot.metrics import Metrics
 from translator_bot.recipients import Recipient
 from translator_bot.storage import Storage
@@ -27,7 +27,7 @@ class GatedTransport:
         self.edits: list[tuple[int, str]] = []
         self.next_id = 100
 
-    async def acquire(self, chat_id: int, user_id: int) -> None:
+    async def acquire(self, chat_id: int, user_id: int, *, max_wait: float | None = None) -> None:
         await self.gate.wait()
         if self.fail:
             raise self.fail
@@ -65,6 +65,7 @@ async def settle(t: GatedTransport, *deliveries: asyncio.Task[None]) -> None:
     await asyncio.sleep(0.01)  # every delivery has queued behind the first one's slot
     t.gate.set()
     await asyncio.gather(*deliveries)
+    await drain_deliveries(5.0)  # text deliveries are queued per reader and sent in the background
 
 
 async def test_queued_translations_from_different_senders_leave_as_one_labelled_message(storage: Storage) -> None:
@@ -94,6 +95,7 @@ async def test_one_senders_queued_messages_leave_together_without_names(storage:
     # the sender keeps typing: the next message extends that same bubble
     t.gate.set()
     await dl.deliver(msg(3, "three", 7, "Sara", after=2), [reader()])
+    await drain_deliveries(5.0)
     assert len(t.sends) == 1 and t.edits == [(t.sends[0]["id"], "one\ntwo\nthree")]
 
 
@@ -102,7 +104,9 @@ async def test_no_waiting_means_no_merging(storage: Storage) -> None:
     t.gate.set()
     dl = Deliverer(t, storage, Metrics())
     await dl.deliver(msg(1, "hello", 7, "Sara"), [reader()])
+    await drain_deliveries(5.0)
     await dl.deliver(msg(2, "hi", 8, "Reza"), [reader()])
+    await drain_deliveries(5.0)
     assert [s["text"] for s in t.sends] == ["hello", "hi"]  # unchanged when the budget has room
 
 
@@ -153,6 +157,47 @@ async def test_translation_that_joined_late_gets_its_own_slot_when_the_shared_on
     await asyncio.sleep(0)
     t.fail = None  # ...and the next one is granted
     await asyncio.gather(first, late)
+    await drain_deliveries(5.0)
     assert [s["text"] for s in t.sends] == ["just arrived"]
     assert (await storage.deliveries_for(CHAT, 1))[0]["status"] == "failed"
     assert metrics.counters["delivery.second_slot"] == 1
+
+
+async def test_deliver_returns_before_the_send_and_an_edit_waits_for_it(storage: Storage) -> None:
+    """Outbox: a translation worker is free as soon as the text is queued (live 2026-12-03: four workers held
+    for ~18 s each by a 108-reader group filled the queue). An edit arriving meanwhile edits that translation
+    once it is sent instead of arriving next to it."""
+    t = GatedTransport()
+    dl = Deliverer(t, storage, Metrics())
+    await asyncio.wait_for(dl.deliver(msg(1, "hello", 7, "Sara"), [reader()]), 0.5)  # gate closed: still queued
+    assert not t.sends
+    edit = asyncio.create_task(dl.update(
+        Delivery(CHAT, "Group", None, [1], "Sara", "fa", "en", "hello there", sender_id=7, edited=True), [reader()]))
+    await asyncio.sleep(0.01)
+    t.gate.set()
+    await edit
+    await drain_deliveries(5.0)
+    assert [s["text"] for s in t.sends] == ["hello"] and t.edits == [(t.sends[0]["id"], "✏️ hello there")]
+
+
+async def test_a_reader_who_lost_access_while_waiting_gets_nothing(storage: Storage) -> None:
+    import time as _time
+
+    t, metrics = GatedTransport(), Metrics()
+    dl = Deliverer(t, storage, metrics)
+    asked: list[tuple[int, int, str]] = []
+
+    async def recheck(chat: int, user: int, lang: str) -> bool:
+        asked.append((chat, user, lang))
+        return False  # revoked / left / paused while the translation waited
+
+    dl.recheck = recheck
+    await dl.deliver(msg(1, "secret", 7, "Sara"), [reader()])
+    await asyncio.sleep(0.01)
+    for box in dl._waiting.values():  # pretend it waited longer than the re-check threshold
+        for it in box.items:
+            it.queued_at = _time.monotonic() - 5
+    t.gate.set()
+    await drain_deliveries(5.0)
+    assert not t.sends and asked == [(CHAT, READER, "en")]
+    assert metrics.counters["delivery.dropped_ineligible"] == 1

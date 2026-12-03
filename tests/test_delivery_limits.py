@@ -8,7 +8,7 @@ import pytest
 from aiogram.exceptions import TelegramRetryAfter
 from aiogram.methods import SendMessage
 
-from translator_bot.delivery import DeliveryError, TelegramTransport
+from translator_bot.delivery import DeliveryError, TelegramTransport, drain_deliveries
 from translator_bot.resilience import KeyedLimiter
 
 
@@ -82,6 +82,7 @@ async def test_rate_limited_translation_is_available_only_to_its_reader(reason: 
     deliverer = Deliverer(transport, storage, Metrics())
     message = Delivery(-1, "Group", None, [4], "A", "fa", "en", "They have the keys.")
     await deliverer.deliver(message, [Recipient(12, "en", False, False, False)])
+    await drain_deliveries(5.0)  # text is sent from the reader's outbox in the background
     assert bool(deliverer.recent.rows(12, "en")) == recoverable
     assert not deliverer.recent.rows(13, "en")
     assert storage.record_delivery.await_args.kwargs["status"] == "failed"
