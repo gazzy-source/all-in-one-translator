@@ -604,3 +604,46 @@ def test_message_status_from_language_outcomes() -> None:
     assert _message_status(["failed", "same"]) == "untranslated"
     assert _message_status(["same", "same"]) == "same_language"
     assert _message_status(["not_needed", "same"]) == "not_needed"
+
+
+
+async def test_gemini_skips_the_second_try_when_the_days_quota_is_behind_pace(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Second tries spend quota for speed; behind pace they'd cost a later message its translation."""
+    import translator_bot.providers.gemini as gem
+
+    async def handler(req: httpx.Request) -> httpx.Response:
+        if "fast-m" in str(req.url):
+            await asyncio.sleep(0.5)
+            return _ok("primary")
+        return _ok("hedge")
+
+    monkeypatch.setattr(gem, "seconds_until_pacific_midnight", lambda: 12 * 3600)  # half the day left
+    g = _gemini_with(handler, hedge_s=0.1)
+    g._rpd["fb-m"].used = int(g._rpd["fb-m"].limit * 0.6)  # only 40% of the other model's quota left
+    res = await g.translate(TranslationJob("hola amigos", "en"), quality=False, timeout=8)
+    assert res.translation == "primary" and g.hedged == 0 and g.hedges_skipped == 1
+    g._rpd["fb-m"].used = int(g._rpd["fb-m"].limit * 0.3)  # 70% left: on pace, the second try is back
+    res = await g.translate(TranslationJob("hola otra vez", "en"), quality=False, timeout=8)
+    assert res.translation == "hedge" and g.hedged == 1
+
+
+async def test_gemini_waits_as_long_as_answers_of_that_kind_usually_take_before_a_second_try() -> None:
+    from translator_bot.providers.base import REQUEST_PURPOSE
+
+    async def handler(req: httpx.Request) -> httpx.Response:
+        if "fast-m" in str(req.url):
+            await asyncio.sleep(0.3)  # normal for this kind (e.g. a several-language batch)
+            return _ok("primary")
+        return _ok("hedge")
+
+    g = _gemini_with(handler, hedge_s=0.1)
+    token = REQUEST_PURPOSE.set("languages_batch")
+    try:
+        g._latency["languages_batch"].extend([0.5] * 20)  # batches usually take 0.5 s
+        res = await g.translate(TranslationJob("hola amigos", "en"), quality=False, timeout=8)
+        assert res.translation == "primary" and g.hedged == 0  # 0.3 s is normal: no second request
+    finally:
+        REQUEST_PURPOSE.reset(token)
+    res = await g.translate(TranslationJob("hola otra vez", "en"), quality=False, timeout=8)
+    assert res.translation == "hedge" and g.hedged == 1  # single messages keep the 0.1 s second try

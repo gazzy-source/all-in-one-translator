@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+* Fewer duplicate Gemini requests. A second model is asked only when an answer is slower than 3 in 4 recent
+  answers of the same kind (at least 2.5 s as before), so several-language batches, which normally take
+  longer, are no longer sent twice almost every time. And a second try is sent only while the day's quota is
+  on pace to last until it resets; behind pace, the quota is kept for messages that would otherwise go
+  untranslated. Skipped second tries are counted in the 30-minute "gemini requests" log line.
+
 * Early quota warning: when the last hour's pace would use up Gemini's free daily quota at least an hour
   before it resets, owners get one notice a day ("runs out in about 5 h … resets in 10 h"), while there is
   still time to act. Before, owners heard only at 10% left or once it was gone.
