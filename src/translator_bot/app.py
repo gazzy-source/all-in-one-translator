@@ -297,7 +297,8 @@ class App:
                 now = dict(self.gemini.requests)
                 delta = {k: v - logged.get(k, 0) for k, v in now.items() if v - logged.get(k, 0)}
                 if delta:
-                    log.info("gemini requests", extra={"by_cause": delta, "total": sum(delta.values())})
+                    log.info("gemini requests", extra={"by_cause": delta, "total": sum(delta.values()),
+                                                       "second_tries_skipped": self.gemini.hedges_skipped})
                 logged = now
             try:
                 await self.storage.cleanup(self.s.message_map_retention_h * 3600, self.s.cache_ttl_days * 86400)

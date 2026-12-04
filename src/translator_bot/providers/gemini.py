@@ -36,7 +36,7 @@ from translator_bot.providers.base import (
     TranslationResult,
     VisionResult,
 )
-from translator_bot.resilience import DailyQuota, SlidingWindowLimiter, pacific_today
+from translator_bot.resilience import DailyQuota, SlidingWindowLimiter, pacific_today, seconds_until_pacific_midnight
 
 log = logging.getLogger(__name__)
 
@@ -113,6 +113,12 @@ class GeminiProvider:
         self._store = store
         self.hedge_s = hedge_s  # 0 = off
         self.hedged = 0  # requests that also asked the other model (observability)
+        self.hedges_skipped = 0  # second tries not sent because the day's quota couldn't afford them
+        # How long answers normally take, per request kind: a second try is only for answers slower than usual.
+        # A 4-language batch writes ~4x the output of one message, so a fixed 2.5 s sent nearly every batch twice
+        # (live 2026-12-03: languages_batch first 3 / hedge 3).
+        self._latency: dict[str, collections.deque[float]] = collections.defaultdict(
+            lambda: collections.deque(maxlen=200))
         # requests actually sent, by "<purpose>.<sent_as>" (sent_as: first | hedge | retry | reserve)
         self.requests: collections.Counter[str] = collections.Counter()
         # the same split for the current Pacific day only, persisted so a restart can't erase a day's evidence
@@ -203,13 +209,15 @@ class GeminiProvider:
             alt = None
         if alt is not None and not self.available(model) and self.available(alt):
             model, alt = alt, model
-        hedge = self.hedge_s if hedge_s is None else hedge_s
+        hedge = self._hedge_delay(self.hedge_s if hedge_s is None else hedge_s)
         t0 = time.monotonic()
         primary = asyncio.ensure_future(self._generate_one(model, copy.deepcopy(body), timeout, max_wait))
         try:
             if alt is not None and 0 < hedge < timeout - 1.0:
                 done, _ = await asyncio.wait({primary}, timeout=hedge)
-                if not done and self.available(alt):
+                if not done and self.available(alt) and not self._hedge_affordable(alt):
+                    self.hedges_skipped += 1
+                elif not done and self.available(alt):
                     self.hedged += 1
                     second = asyncio.ensure_future(
                         self._generate_one(alt, copy.deepcopy(body), timeout - (time.monotonic() - t0), 0.0,
@@ -228,6 +236,21 @@ class GeminiProvider:
         finally:
             if not primary.done():
                 primary.cancel()
+
+    def _hedge_delay(self, base: float) -> float:
+        """Wait at least `base`, and at least as long as 3 in 4 recent first answers of this kind took."""
+        seen = self._latency.get(REQUEST_PURPOSE.get())
+        if base <= 0 or not seen or len(seen) < 20:
+            return base
+        return max(base, sorted(seen)[int(len(seen) * 0.75)])
+
+    def _hedge_affordable(self, alt: str) -> bool:
+        """A second try spends quota to save seconds: only while the other model's daily quota is on pace to last
+        until it resets (share left >= share of the Pacific day left). Behind pace, the request a reader may
+        later need matters more than a faster answer now."""
+        q = self._rpd[alt]
+        left = q.remaining()
+        return bool(q.limit) and left / q.limit >= seconds_until_pacific_midnight() / 86400
 
     async def _generate_one(self, model: str, body: dict[str, Any], timeout: float,
                             max_wait: float, sent_as: str = "first") -> dict[str, Any]:
@@ -248,6 +271,7 @@ class GeminiProvider:
         if self._send_store:
             body["store"] = self._store
         url = f"{self._base}/models/{model}:generateContent"
+        started = time.monotonic()
         for attempt in range(2):  # second attempt only after stripping an unsupported field
             try:
                 resp = await self._client.post(url, json=body, timeout=timeout,
@@ -263,6 +287,8 @@ class GeminiProvider:
                     raise ProviderError(ErrorKind.TRANSIENT, self.name, "non-JSON 200 response") from None
                 if not isinstance(data, dict):
                     raise ProviderError(ErrorKind.INVALID_OUTPUT, self.name, "unexpected JSON shape")
+                if sent_as == "first":
+                    self._latency[REQUEST_PURPOSE.get()].append(time.monotonic() - started)
                 return data
             err = self._classify(resp, model)
             if attempt == 0 and err.kind is ErrorKind.BAD_REQUEST:
