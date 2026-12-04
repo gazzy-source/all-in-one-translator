@@ -140,6 +140,7 @@ class App:
             self.providers["gemini"] = self.gemini
             # A restart must not forget requests already spent today (Google's day runs to Pacific midnight).
             self.gemini.restore_usage(await self.storage.load_daily_usage("gemini"))
+            self.gemini.restore_split(await self.storage.load_daily_usage("gemini_requests"))
         # Quota notices already sent this period stay sent across restarts (stored as counts: kind, period, 1).
         self.quota_watch.restore(await self.storage.load_daily_usage("notice"))
         if self.s.deepl_api_key and self._injected_providers is None:
@@ -311,6 +312,7 @@ class App:
             return
         try:
             await self.storage.save_daily_usage("gemini", self.gemini.usage_state())
+            await self.storage.save_daily_usage("gemini_requests", self.gemini.split_state())
         except Exception:  # never let bookkeeping stop the watchdog or a shutdown
             log.warning("could not save Gemini usage", exc_info=True)
 

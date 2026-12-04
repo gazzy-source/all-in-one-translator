@@ -115,6 +115,9 @@ class GeminiProvider:
         self.hedged = 0  # requests that also asked the other model (observability)
         # requests actually sent, by "<purpose>.<sent_as>" (sent_as: first | hedge | retry | reserve)
         self.requests: collections.Counter[str] = collections.Counter()
+        # the same split for the current Pacific day only, persisted so a restart can't erase a day's evidence
+        self.requests_day = pacific_today()
+        self.requests_today: collections.Counter[str] = collections.Counter()
         models = {fast_model, quality_model, vision_model} | {m for m in (self.fallback_model, self.reserve_model) if m}
         self._rpm = {m: SlidingWindowLimiter(rpm, 60.0) for m in models}
         self._rpd = {m: DailyQuota(rpd, day_fn=pacific_today) for m in models}  # Google resets at Pacific midnight
@@ -144,6 +147,19 @@ class GeminiProvider:
             q.remaining()  # rolls the counter over to today before comparing days
             if day == q.day:
                 q.used = max(q.used, min(used, q.limit))
+
+    def split_state(self) -> dict[str, tuple[str, int]]:
+        """{"<day> <cause>": (day, requests)} for today's requests by cause and attempt (counts only)."""
+        return {f"{self.requests_day} {cause}": (self.requests_day, n) for cause, n in self.requests_today.items()}
+
+    def restore_split(self, saved: dict[str, tuple[str, int]]) -> None:
+        """Continue today's split after a restart; earlier days stay in storage only."""
+        if (day := pacific_today()) != self.requests_day:
+            self.requests_day, self.requests_today = day, collections.Counter()
+        for key, (saved_day, n) in saved.items():
+            if saved_day == self.requests_day:
+                cause = key.partition(" ")[2]
+                self.requests_today[cause] = max(self.requests_today[cause], n)
 
     def quota_snapshot(self) -> dict[str, dict[str, int]]:
         return {m: {"rpd_remaining": q.remaining(), "rpd_used": q.used} for m, q in self._rpd.items()}
@@ -221,7 +237,11 @@ class GeminiProvider:
             raise ProviderError(ErrorKind.RATE_LIMITED, self.name, f"local RPM cap for {model}",
                                 retry_after=self._rpm[model].wait_time())
         self._rpd[model].consume()
-        self.requests[f"{REQUEST_PURPOSE.get()}.{sent_as}"] += 1
+        cause = f"{REQUEST_PURPOSE.get()}.{sent_as}"
+        self.requests[cause] += 1
+        if (day := pacific_today()) != self.requests_day:
+            self.requests_day, self.requests_today = day, collections.Counter()
+        self.requests_today[cause] += 1
         gen = body.setdefault("generationConfig", {})
         if model in self._no_thinking:
             gen.pop("thinkingConfig", None)
