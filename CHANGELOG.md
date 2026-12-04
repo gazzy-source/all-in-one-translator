@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* Early quota warning: when the last hour's pace would use up Gemini's free daily quota at least an hour
+  before it resets, owners get one notice a day ("runs out in about 5 h … resets in 10 h"), while there is
+  still time to act. Before, owners heard only at 10% left or once it was gone.
+
 * Restarts lose fewer queued translations: on shutdown the two translation lanes drain in parallel (was one
   after the other, up to 20 s) and the reader outboxes get the rest of a 24 s budget (was a fixed 10 s), inside
   Docker's 30 s stop grace period.
