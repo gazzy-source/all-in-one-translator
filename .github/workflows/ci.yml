@@ -73,3 +73,26 @@ jobs:
           code=$?
           echo "exit code: $code"
           test "$code" -eq 2
+
+  docker-arm64:
+    # Same image and checks on ARM (Oracle Always Free Ampere A1 is arm64): proves the image, its native wheels
+    # (language detector, OCR, OpenCV, Lottie) and ffmpeg work there before any server move.
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build image
+        run: docker build -t all-in-one-translator:ci .
+
+      - name: Smoke test inside the image
+        run: >
+          docker run --rm --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges
+          -v "$PWD/scripts:/smoke:ro" all-in-one-translator:ci python /smoke/container_smoke.py
+
+      - name: Invalid config exits cleanly with code 2
+        run: |
+          set +e
+          docker run --rm --read-only --tmpfs /tmp -e BOT_TOKEN=bad all-in-one-translator:ci
+          code=$?
+          echo "exit code: $code"
+          test "$code" -eq 2
