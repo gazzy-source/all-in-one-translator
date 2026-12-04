@@ -406,3 +406,19 @@ def test_gemini_daily_usage_survives_a_restart_but_not_the_quota_reset() -> None
     assert snap["fast-m"]["rpd_remaining"] == 0 and snap["qual-m"]["rpd_used"] == 3
     assert snap["vis-m"]["rpd_used"] == 0  # yesterday's count: the quota has reset since
     assert g.usage_state()["fast-m"] == (today, 10)
+
+
+
+def test_todays_request_split_survives_a_restart() -> None:
+    """2026-12-04: a deploy replaced the container and erased the day's per-cause request log lines."""
+    from translator_bot.providers.gemini import GeminiProvider
+    from translator_bot.resilience import pacific_today
+
+    before = GeminiProvider("k", fast_model="fast-m", quality_model="qual-m", vision_model="vis-m")
+    before.requests_today.update({"group.first": 40, "languages_batch.hedge": 7})
+    saved = before.split_state()
+    today = pacific_today()
+    assert saved == {f"{today} group.first": (today, 40), f"{today} languages_batch.hedge": (today, 7)}
+    after = GeminiProvider("k", fast_model="fast-m", quality_model="qual-m", vision_model="vis-m")
+    after.restore_split({**saved, "1999-01-01 group.first": ("1999-01-01", 999)})
+    assert after.requests_today == {"group.first": 40, "languages_batch.hedge": 7}
