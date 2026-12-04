@@ -141,6 +141,10 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (provider, model)
     );
     """,
+    # 7: reader preference: translate only messages that reply to or mention them (busy groups)
+    """
+    ALTER TABLE users ADD COLUMN only_mine INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 DEFAULT_CHAT_SETTINGS: dict[str, Any] = {
@@ -179,6 +183,7 @@ class User:
     free_pass: bool = False  # owner granted free lifetime use (/approvefree)
     also_reads: str = ""  # comma-separated languages they read besides their own (never translated for them)
     show_original: bool = False  # quote the original above each translation
+    only_mine: bool = False  # translate only messages that reply to or mention them
 
     @property
     def also_reads_set(self) -> frozenset[str]:
@@ -257,6 +262,7 @@ class Storage:
             private_used=int(row["private_used"]), private_credit=int(row["private_credit"]),
             lifetime=bool(row["lifetime"]), free_pass=bool(row["free_pass"]),
             also_reads=row["also_reads"] or "", show_original=bool(row["show_original"]),
+            only_mine=bool(row["only_mine"]),
         )
 
     async def get_user(self, user_id: int) -> User | None:
@@ -266,7 +272,7 @@ class Storage:
 
     async def upsert_user(self, user_id: int, **fields: Any) -> User:
         allowed = {"first_name", "lang", "onboarded", "approved", "approved_by", "approved_at", "paused", "started",
-                   "dm_fallback", "inline_lang", "default_notice_sent", "lang_guess", "tg_lang", "free_pass", "also_reads", "show_original"}
+                   "dm_fallback", "inline_lang", "default_notice_sent", "lang_guess", "tg_lang", "free_pass", "also_reads", "show_original", "only_mine"}
         bad = set(fields) - allowed
         if bad:
             raise ValueError(f"unknown user fields: {bad}")

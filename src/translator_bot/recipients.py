@@ -35,6 +35,7 @@ class Recipient:
     notice_pending: bool
     also_reads: frozenset[str] = frozenset()  # languages they read anyway: never translated for them
     show_original: bool = False  # personal preference: quote the original above the translation
+    only_mine: bool = False  # personal preference: only messages that reply to or mention them
 
     def reads(self, lang: str | None) -> bool:
         """Explicit additional reading languages; Chinese script variants stay distinct."""
@@ -163,6 +164,6 @@ class RecipientResolver:
             out.append(Recipient(
                 user_id=u.user_id, lang=u.effective_lang or self.default_lang, using_default=using_default,
                 dm_fallback=u.dm_fallback and u.started, notice_pending=using_default and not u.default_notice_sent,
-                also_reads=u.also_reads_set, show_original=u.show_original,
+                also_reads=u.also_reads_set, show_original=u.show_original, only_mine=u.only_mine,
             ))
         return out

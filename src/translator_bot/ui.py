@@ -166,6 +166,7 @@ def settings_kb(user: User, default_lang: str) -> InlineKeyboardMarkup:
               "me:dm:off" if user.dm_fallback else "me:dm:on")],
         [_btn("📚 I also read: " + (", ".join(flag(c) for c in sorted(user.also_reads_set)) or "—"), "also:menu")],
         [_btn(("✅" if user.show_original else "⬜") + " Show the original above translations", "me:orig:off" if user.show_original else "me:orig:on")],
+        [_btn(("✅" if user.only_mine else "⬜") + " Only replies to me and @mentions", "me:mine:off" if user.only_mine else "me:mine:on")],
         [_btn("✍️ Write-in language (/tr, inline): " + (lang_name(user.inline_lang) if user.inline_lang
                                                             else "Automatic"), "ilang:menu")],
         [_btn("👥 My groups", "me:groups"), _btn("🔒 Privacy", "me:privacy")],

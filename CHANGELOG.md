@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+* New reader setting for busy groups: "Only replies to me and @mentions" (Settings). Off by default, so nobody's
+  translations change unless they choose it. Readers who turn it on are left out before translating, so a
+  language only they read costs no Gemini request. Mentions by @username are recognised for people the bot
+  has seen write since it started (kept in memory only; database migration 7 adds the preference).
+
 * Fewer duplicate Gemini requests. A second model is asked only when an answer is slower than 3 in 4 recent
   answers of the same kind (at least 2.5 s as before), so several-language batches, which normally take
   longer, are no longer sent twice almost every time. And a second try is sent only while the day's quota is
