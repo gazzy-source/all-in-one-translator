@@ -91,6 +91,10 @@ class Pipeline:
         self.edit_memory_s = edit_memory_s
         self._units: OrderedDict[tuple[int, int], UnitRecord] = OrderedDict()  # (chat, msg) -> unit
         self._readers_now: dict[int, tuple[float, dict[int, str]]] = {}  # chat -> (when, {reader: language})
+        # Memory only, bounded: who each recent message replies to or mentions, and the @usernames of people
+        # seen writing, for readers who chose "only replies and mentions of me".
+        self._addressed: OrderedDict[tuple[int, int], frozenset[int]] = OrderedDict()
+        self._usernames: OrderedDict[str, int] = OrderedDict()
         self._locks: dict[tuple[int, int], asyncio.Lock] = defaultdict(asyncio.Lock)
         # Successful per-message readings can be reused while both the file and its caption hint match.
         self._media_memo: OrderedDict[tuple[int, int], tuple[float, str, str, MediaText]] = OrderedDict()
@@ -133,8 +137,34 @@ class Pipeline:
         self._chat_cache.pop(chat_id, None)
 
     # -- entry points (never block: enqueue and return) ------------------------------------------
+    def _note_addressed(self, msg: Message) -> None:
+        """Remember whom this message replies to or mentions (user IDs only, in memory)."""
+        if msg.from_user and msg.from_user.username:
+            self._usernames[msg.from_user.username.lower()] = msg.from_user.id
+            self._usernames.move_to_end(msg.from_user.username.lower())
+            while len(self._usernames) > 20_000:
+                self._usernames.popitem(last=False)
+        ids: set[int] = set()
+        parent = msg.reply_to_message
+        if parent is not None and parent.from_user is not None:
+            ids.add(parent.from_user.id)
+        text = msg.text or msg.caption or ""
+        for e in (msg.entities or msg.caption_entities or []):
+            if e.type == "text_mention" and e.user is not None:
+                ids.add(e.user.id)
+            elif e.type == "mention":
+                uid = self._usernames.get(e.extract_from(text).lstrip("@").lower())
+                if uid is not None:
+                    ids.add(uid)
+        key = (msg.chat.id, msg.message_id)
+        self._addressed[key] = frozenset(ids)
+        self._addressed.move_to_end(key)
+        while len(self._addressed) > 20_000:
+            self._addressed.popitem(last=False)
+
     async def on_message(self, msg: Message) -> None:
         self.metrics.inc("updates.message")
+        self._note_addressed(msg)
         chat = await self.chat(msg)
         sid = sender_id(msg)
         thread = topic_of(msg)  # one key for context, bursts, claims and delivery
@@ -206,6 +236,7 @@ class Pipeline:
                 await self.storage.update_message(msg.chat.id, msg.message_id, status="queue_rejected")
 
     async def on_edit(self, msg: Message) -> None:
+        self._note_addressed(msg)  # an edit can add a mention
         self.metrics.inc("updates.edit")
         chat = await self.chat(msg)
         if not chat.enabled or not chat.active or not chat.bot_is_admin:
@@ -556,8 +587,15 @@ class Pipeline:
                 return PrivateResult(None, src, why)
         return PrivateResult(None, src, "no_text")
 
-    async def _recipients_by_lang(self, meta: UnitMeta) -> dict[str, list[Recipient]]:
+    async def _recipients_by_lang(self, meta: UnitMeta, message_ids: list[int]) -> dict[str, list[Recipient]]:
         recipients = await self.resolver.resolve(meta.chat_id, meta.sender_id)
+        if any(r.only_mine for r in recipients):
+            # Readers who chose "only replies and mentions of me" are left out before translating, so a language
+            # nobody else reads costs no provider request.
+            addressed = frozenset().union(*(self._addressed.get((meta.chat_id, m), frozenset()) for m in message_ids))
+            kept = [r for r in recipients if not r.only_mine or r.user_id in addressed]
+            self.metrics.inc("skip.only_mine", len(recipients) - len(kept))
+            recipients = kept
         by_lang: dict[str, list[Recipient]] = defaultdict(list)
         for r in recipients:
             by_lang[r.lang].append(r)
@@ -624,7 +662,7 @@ class Pipeline:
     async def _process_text_locked(self, meta: UnitMeta, items: list[BurstItem], *, edited: bool,
                                    fresh: bool) -> None:
         t0 = time.perf_counter()
-        by_lang = await self._recipients_by_lang(meta)
+        by_lang = await self._recipients_by_lang(meta, [i.message_id for i in items])
         self._remember(meta, items)
         if not by_lang:
             self.metrics.inc("skip.no_recipients")
@@ -728,7 +766,7 @@ class Pipeline:
 
     async def _process_media_locked(self, msg: Message, el: Eligible, meta: UnitMeta, *, edited: bool) -> None:
         t0 = time.perf_counter()
-        by_lang = await self._recipients_by_lang(meta)
+        by_lang = await self._recipients_by_lang(meta, [msg.message_id])
         if not by_lang:
             self.metrics.inc("skip.no_recipients")
             await self.storage.update_message(meta.chat_id, msg.message_id, status="no_recipients")

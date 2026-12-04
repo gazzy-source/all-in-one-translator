@@ -1308,3 +1308,31 @@ async def test_shutdown_gives_queued_translations_the_rest_of_the_budget(
     monkeypatch.setattr(app_mod, "drain_deliveries", fake_drain)
     await app.stop()
     assert given and given[0] > App.SHUTDOWN_BUDGET_S - 5
+
+
+async def test_reader_who_chose_only_replies_and_mentions_gets_just_those(h: Harness) -> None:
+    """Busy groups: a reader can opt into translations of messages addressed to them only. Others unchanged,
+    and no translation is made for a language only such readers read."""
+    await h.app.storage.upsert_user(HINDI, only_mine=True)
+    ravi = {**group_message("yaar kya scene hai", sender=HINDI, name="Ravi")}
+    ravi["from"] = {**ravi["from"], "username": "Ravi_K"}
+    await h.send(ravi)
+    await h.send(group_message("¿Alguien sabe si mañana estará abierto la tienda del centro?", sender=SPANISH_SPEAKER))
+    await h.idle()
+    assert h.tg.ephemeral_to(HINDI) == [] and len(h.tg.ephemeral_to(OWNER)) == 2  # not addressed to Ravi
+    assert not any(job.target == "hi" for job, _ in h.gemini.jobs + h.deepl.jobs)  # nothing spent on Hindi
+
+    await h.send(group_message("Sí, claro, nos vemos mañana por la tarde en la tienda", sender=SPANISH_SPEAKER,
+                               reply_to=ravi))  # a reply to Ravi
+    text = "@ravi_k ¿vienes con nosotros esta noche a la fiesta de cumpleaños?"
+    await h.send(group_message(text, sender=SPANISH_SPEAKER,
+                               extra={"entities": [{"type": "mention", "offset": 0, "length": 7}]}))  # mentions Ravi
+    await h.idle()
+    got = " ".join(c.params["text"] for c in h.tg.ephemeral_to(HINDI) + h.tg.ephemeral_edits_to(HINDI))
+    assert "nos vemos" in got and "vienes con nosotros" in got  # both reached Ravi (the second appended to the first)
+
+    await h.app.storage.upsert_user(HINDI, only_mine=False)  # switching it off restores every translation
+    await h.send(group_message("La reunión de mañana empieza a las diez en punto", sender=SPANISH_SPEAKER))
+    await h.idle()
+    assert "La reunión de mañana" in " ".join(
+        c.params["text"] for c in h.tg.ephemeral_to(HINDI) + h.tg.ephemeral_edits_to(HINDI))

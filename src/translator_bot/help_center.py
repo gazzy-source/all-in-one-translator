@@ -216,6 +216,8 @@ def render(path: str, r: Reader, s: Settings, plan: billing.Plan) -> tuple[str, 
                 "<b>Private-chat backup</b>: a copy here if a translation can’t be shown in the group.",
                 "<b>I also read</b>: languages you understand are never translated for you.",
                 "<b>Show the original</b>: quote the message above each translation.",
+                "<b>Only replies to me and @mentions</b>: for busy groups; everything else stays untranslated "
+                "for you.",
             )
         if page == "prefs" and can_set:
             rows.extend(controls(ui.settings_kb(user, s.default_target_lang), path, group=r.group).inline_keyboard[:-1])

@@ -1325,6 +1325,8 @@ def _callback_router(app: App) -> Router:
                 user = await app.storage.upsert_user(uid, dm_fallback=(val == "on" if val else not user.dm_fallback))
             elif action == "orig":
                 user = await app.storage.upsert_user(uid, show_original=(val == "on" if val else not user.show_original))
+            elif action == "mine":
+                user = await app.storage.upsert_user(uid, only_mine=(val == "on" if val else not user.only_mine))
             elif action == "groups":
                 page = int(val) if _INT_RE.fullmatch(val) else 0
                 await _send_groups(app, msg, uid, edit=True, path=origin, page=page)
