@@ -106,7 +106,7 @@ All providers run on free tiers, so "cost" is **quota**:
 * **DeepL Free** — 1,000,000 characters/month (verified via `/v2/usage`). Context (`context` param) is not billed. A local budget
   (`DEEPL_MONTHLY_CHAR_BUDGET`, default 950k) stops before the hard limit.
 * **Gemini free tier** — per-model RPM/RPD limits shown only in AI Studio. Local guards (`GEMINI_RPM`,
-  `GEMINI_RPD`, default 500, the free tier's per-model daily limit in December 2026) keep the bot inside them; a
+  `GEMINI_RPD`, default 500, the free-tier per-model daily limit Google reported on 2026-12-05) keep the bot inside them; a
   429 with a per-day quota violation disables that model until Pacific midnight, and its `quotaValue` replaces a
   higher `GEMINI_RPD` so owner notices, pacing and hedge budgets use the real limit; per-minute 429s honour
   `retryDelay`.

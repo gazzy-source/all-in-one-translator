@@ -325,10 +325,13 @@ class GeminiProvider:
                 retry_after = _parse_duration(d.get("retryDelay"))
             elif t.endswith("QuotaFailure"):
                 for v in d.get("violations", []) or []:
-                    if "PerDay" in str(v.get("quotaId", "")) or "per_day" in str(v.get("quotaId", "")).lower():
+                    quota_id = str(v.get("quotaId", ""))
+                    if "PerDay" in quota_id or "per_day" in quota_id.lower():
                         per_day = True
                         value = str(v.get("quotaValue", ""))
-                        day_limit = int(value) if value.isdigit() and int(value) > 0 else day_limit
+                        # only a request count is a daily request limit (not e.g. a per-day token quota)
+                        if "Request" in quota_id and value.isdigit() and int(value) > 0:
+                            day_limit = min(int(value), day_limit or int(value))
             elif t.endswith("ErrorInfo"):
                 reason = str(d.get("reason", ""))
         # message text may echo request data; keep only a safe, short summary in `detail`
@@ -338,7 +341,7 @@ class GeminiProvider:
             if per_day:
                 q = self._rpd[model]
                 if day_limit is not None and day_limit < q.limit:
-                    # Google's real per-day limit is lower than configured (free tier halved to 500 in late 2026):
+                    # Google's real per-day limit is lower than configured (free tier reported 500 on 2026-12-05):
                     # use it so owner notices, pacing and hedge budgets reflect what is actually left.
                     log.warning("gemini daily limit lower than configured",
                                 extra={"model": model, "configured": q.limit, "limit": day_limit})
