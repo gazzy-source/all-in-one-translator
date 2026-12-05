@@ -79,3 +79,25 @@ def test_no_early_warning_when_the_quota_lasts_until_the_reset(monkeypatch: pyte
     w = QuotaWatch()
     w.pending(gemini(1800, 200), None, now=0.0)
     assert w.pending(gemini(1500, 500), None, now=3600.0) == []  # 5 h of quota, resets in 4 h
+
+
+async def test_low_notice_fires_on_learned_daily_limit() -> None:
+    """With GEMINI_RPD=1000 but Google's real limit 500, the 90% notice must fire at 450, not at 900."""
+    import httpx
+
+    from translator_bot.providers.base import ProviderError, TranslationJob
+    from translator_bot.providers.gemini import GeminiProvider
+
+    body = {"error": {"status": "RESOURCE_EXHAUSTED", "details": [
+        {"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [
+            {"quotaId": "GenerateContentInputTokensPerModelPerDay-FreeTier", "quotaValue": "250000"},
+            {"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier", "quotaValue": "500"}]}]}}
+    client = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(429, json=body)))
+    g = GeminiProvider("k", fast_model="fast-m", quality_model="fast-m", vision_model="vis-m", client=client, rpd=1000)
+    with pytest.raises(ProviderError):
+        await g.translate(TranslationJob("hola", "en"), quality=False, timeout=5)
+    q = g._rpd["fast-m"]
+    assert q.limit == 500  # the token quota's 250000 is not a request count
+    q.day, q.used = q.day_fn(), 450  # the next day, 90% of the real limit spent
+    notices = QuotaWatch().pending(g, None)
+    assert len(notices) == 1 and "50 of 500" in notices[0]
