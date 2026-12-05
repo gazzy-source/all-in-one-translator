@@ -68,6 +68,7 @@ async def main() -> None:
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--corpus", default="translation_corpus.json", help="file in benchmarks/")
     ap.add_argument("--pause", type=float, default=0.0, help="seconds between cases (free-tier RPM)")
+    ap.add_argument("--ids", default="", help="comma-separated case ids to run (default: all)")
     args = ap.parse_args()
     s = load_settings()
     providers: dict[str, TranslationProvider] = {}
@@ -75,6 +76,7 @@ async def main() -> None:
         providers["gemini"] = GeminiProvider(s.gemini_api_key.get_secret_value(), fast_model=s.gemini_fast_model,
                                              quality_model=s.gemini_quality_model, vision_model=s.gemini_vision_model,
                                              fallback_model=s.gemini_fallback_model,
+                                             reserve_model=s.gemini_reserve_model,
                                              fast_thinking=s.gemini_fast_thinking,
                                              quality_thinking=s.gemini_quality_thinking,
                                              rpm=s.gemini_rpm, rpd=s.gemini_rpd, store=s.gemini_store,
@@ -88,6 +90,9 @@ async def main() -> None:
     det = LanguageDetector(wordlist=s.detector_wordlist)
     orch = Orchestrator(providers, Metrics(), provider_timeout=s.provider_timeout_s)
     cases = json.loads((HERE / args.corpus).read_text("utf-8"))
+    if args.ids:
+        wanted = set(args.ids.split(","))
+        cases = [c for c in cases if c["id"] in wanted]
     if args.limit:
         cases = cases[: args.limit]
     rows: list[dict[str, Any]] = []

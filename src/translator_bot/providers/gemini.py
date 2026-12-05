@@ -315,6 +315,7 @@ class GeminiProvider:
         details = err.get("details", []) or []
         retry_after: float | None = None
         per_day = False
+        day_limit: int | None = None
         reason = ""
         for d in details:
             if not isinstance(d, dict):
@@ -326,6 +327,8 @@ class GeminiProvider:
                 for v in d.get("violations", []) or []:
                     if "PerDay" in str(v.get("quotaId", "")) or "per_day" in str(v.get("quotaId", "")).lower():
                         per_day = True
+                        value = str(v.get("quotaValue", ""))
+                        day_limit = int(value) if value.isdigit() and int(value) > 0 else day_limit
             elif t.endswith("ErrorInfo"):
                 reason = str(d.get("reason", ""))
         # message text may echo request data; keep only a safe, short summary in `detail`
@@ -333,7 +336,14 @@ class GeminiProvider:
         extra: dict[str, object] = {"message": message}
         if status == 429:
             if per_day:
-                self._rpd[model].exhaust()
+                q = self._rpd[model]
+                if day_limit is not None and day_limit < q.limit:
+                    # Google's real per-day limit is lower than configured (free tier halved to 500 in late 2026):
+                    # use it so owner notices, pacing and hedge budgets reflect what is actually left.
+                    log.warning("gemini daily limit lower than configured",
+                                extra={"model": model, "configured": q.limit, "limit": day_limit})
+                    q.limit = day_limit
+                q.exhaust()
                 return ProviderError(ErrorKind.QUOTA, self.name, detail, retry_after, status, extra)
             return ProviderError(ErrorKind.RATE_LIMITED, self.name, detail, retry_after or 20.0, status, extra)
         if status in (401, 403) or reason in ("API_KEY_INVALID", "API_KEY_SERVICE_BLOCKED"):
