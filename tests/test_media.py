@@ -178,6 +178,24 @@ async def test_processor_vision_and_cache(storage: Storage) -> None:
         await p.close()
 
 
+async def test_processor_recovers_when_a_worker_process_dies(storage: Storage) -> None:
+    """A worker killed from outside (e.g. the kernel OOM killer on a small host) breaks the whole process pool.
+    Before the fix every later image, sticker and GIF failed with BrokenProcessPool until the bot restarted, which
+    private chats show as "Translation is unavailable right now"."""
+    bot, vision = FakeBot(text_image("NO WAY BRO", transparent=True, fmt="WEBP")), FakeVision()
+    p = processor(bot, storage, vision)
+    try:
+        await p.warmup()
+        for proc in list(p._pool._processes.values()):  # what the OOM killer does
+            proc.kill()
+        await asyncio.sleep(0.5)
+        r = await p.extract(file_id="f", file_unique_id="dead1", size=None, kind="sticker", targets=["es"])
+        assert r is not None and r.translations["es"] == "¡NI DE BROMA!"
+        assert p.metrics.counters.get("media.pool_recycled") == 1 and not p.metrics.counters.get("media.error")
+    finally:
+        await p.close()
+
+
 async def test_processor_textless_never_calls_vision(storage: Storage) -> None:
     bot, vision = FakeBot(blank_image()), FakeVision()
     p = processor(bot, storage, vision)

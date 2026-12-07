@@ -25,6 +25,7 @@ import sys
 import time
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -132,10 +133,22 @@ class MediaProcessor:
 
     async def _run(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         loop = asyncio.get_running_loop()
-        try:
-            return await asyncio.wait_for(loop.run_in_executor(self._pool, _call, fn, args, kwargs), self.timeout_s)
-        except TimeoutError:
-            raise _WorkerTimeout(getattr(fn, "__name__", "?")) from None
+        for attempt in (1, 2):
+            pool = self._pool
+            try:
+                return await asyncio.wait_for(loop.run_in_executor(pool, _call, fn, args, kwargs), self.timeout_s)
+            except TimeoutError:
+                raise _WorkerTimeout(getattr(fn, "__name__", "?")) from None
+            except BrokenProcessPool:
+                # A worker died from outside (e.g. the OOM killer on a small host): the pool refuses all further
+                # work, so without a new pool every later image failed until a restart. Replace it once (a
+                # concurrent job may already have) and retry this call once.
+                log.warning("media worker pool broken; replacing it", extra={"fn": getattr(fn, "__name__", "?")})
+                if self._pool is pool:
+                    self._recycle_pool()
+                if attempt == 2:
+                    raise
+        raise AssertionError("unreachable")
 
     async def _download(self, file_id: str, declared_size: int | None, limit: int) -> bytes:
         if declared_size is not None and declared_size > limit:

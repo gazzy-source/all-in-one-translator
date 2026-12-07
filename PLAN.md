@@ -393,6 +393,21 @@ not return to automatic; changing it left `/tr` targets cached for 5 minutes. Te
 (media to Gemini, stored names/languages, cache lifetimes), `/forgetme`, `/terms` with the paywall off,
 daily-limit help, owner notices by policy, media-length labels, README examples, commands and figures.
 
+### Media worker pool recovers after a worker dies — 2026-12-08 (local reproduction)
+
+Report: a photo with text sent in a private chat got the typing indicator, then "⚠️ Translation is unavailable
+right now". Minutes later, with the local `.env` key, Gemini answered both configured models (HTTP 200) and the same reading
+path translated a synthetic text photo locally (8.9 s). Whether production shares that key, and so whether quota was
+involved, is not established. Production logs were not read in this session; the cause is not confirmed.
+
+Found while reproducing: a media worker killed from outside (the kernel OOM killer on the 952 MB host can do this)
+breaks the whole `ProcessPoolExecutor`. Every later image, sticker, GIF and video then failed with
+`BrokenProcessPool` ("media processing failed"), and private chats got the message above until a restart. Reproduced
+by killing the worker: three consecutive images failed with `media.error`. Change: `_run` replaces a broken pool once
+(`media.pool_recycled`) and retries the call once. Regression test `test_processor_recovers_when_a_worker_process_dies`.
+Whether this caused the report needs the production log: look for `media worker pool broken` (after this
+change) or `BrokenProcessPool` under `media processing failed` (before it).
+
 ## Known gaps / next steps
 
 * Videos and voice messages longer than `MAX_MEDIA_SECONDS` (default 1 min) are skipped.
