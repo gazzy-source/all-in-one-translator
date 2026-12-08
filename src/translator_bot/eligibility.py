@@ -60,6 +60,21 @@ def sender_id(msg: Message) -> int | None:
     return msg.from_user.id if msg.from_user else None
 
 
+_IMAGE_MIMES = frozenset({"image/jpeg", "image/png", "image/webp"})
+_IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp")
+
+
+def image_document(msg: Message) -> bool:
+    """A photo sent as a file (uncompressed: screenshots, originals) in a format the image reader decodes. HEIC and
+    other formats Pillow can't open stay unsupported."""
+    doc = msg.document
+    if doc is None:
+        return False
+    if doc.mime_type:
+        return doc.mime_type.lower() in _IMAGE_MIMES
+    return (doc.file_name or "").lower().endswith(_IMAGE_EXTS)
+
+
 def classify(msg: Message, *, bot_id: int, settings: dict[str, Any], media_enabled: bool,
              private: bool = False) -> Eligible | Skip:
     """What to translate in a message. `private=True` classifies a message sent to the bot in a private chat."""
@@ -110,7 +125,7 @@ def classify(msg: Message, *, bot_id: int, settings: dict[str, Any], media_enabl
         if media_enabled and settings.get("gifs", True):
             return Eligible(Kind.GIF, cap_html, cap_plain, True)
         return Eligible(Kind.CAPTION, cap_html, cap_plain, False) if cap_ok else Skip.MEDIA_DISABLED
-    if msg.photo:
+    if msg.photo or image_document(msg):
         if media_enabled and settings.get("images", True):
             return Eligible(Kind.IMAGE if not cap_ok else Kind.CAPTION, cap_html, cap_plain, True)
         return Eligible(Kind.CAPTION, cap_html, cap_plain, False) if cap_ok else Skip.MEDIA_DISABLED

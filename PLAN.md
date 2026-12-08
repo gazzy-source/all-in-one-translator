@@ -408,6 +408,22 @@ by killing the worker: three consecutive images failed with `media.error`. Chang
 Whether this caused the report needs the production log: look for `media worker pool broken` (after this
 change) or `BrokenProcessPool` under `media processing failed` (before it).
 
+Live private-chat simulation the same day: real App, handlers, pipeline, media workers, Gemini and DeepL from
+`.env`; only Telegram faked; one user, 18 cases. Delivered correctly: photos (Spanish, Hindi, with caption, into
+Hindi), textless photo ("no text"), English photo for an English reader ("already in English"), static/video
+stickers, GIF, video with speech, round video note, voice note, audio file, 75 s voice ("longer than 60 s"); p50
+~3.5 s. Fixed:
+* A photo sent as a file (uncompressed; screenshots, originals) got the generic "Send me text, stickers…" help.
+  JPEG/PNG/WebP documents are now read like photos (groups too, under the same `images` setting); HEIC and other
+  files are unchanged.
+* A file over `MAX_DOWNLOAD_BYTES` or a damaged one was answered "Translation is unavailable right now — please try
+  again in a minute", which a retry never fixes. Now "too big" / "couldn't open"; ffmpeg missing or timing out still
+  says unavailable.
+Not fixed (known gap above): when Gemini vision timed out (twice in this run) the local OCR read an animated
+"HOLA AMIGO" sticker as "HOLA AGO / HoLA ANgo / HolA ago", which the detector took for English, so the reader got
+"Already in English". The same sticker translated correctly ("Hello friend", 8.7 s) when vision answered. Separately,
+DeepL's free tier stood at 926,933 / 1,000,000 characters for the month.
+
 ## Known gaps / next steps
 
 * Videos and voice messages longer than `MAX_MEDIA_SECONDS` (default 1 min) are skipped.

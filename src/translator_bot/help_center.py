@@ -285,7 +285,8 @@ def render(path: str, r: Reader, s: Settings, plan: billing.Plan) -> tuple[str, 
     elif page == "media":
         body = ("Media translation is switched off here. Send or paste the text instead." if not s.media_enabled else
                 _bullets(
-                    f"Photos, screenshots and stickers with readable text, up to {s.max_download_bytes / 1048576:g} MB.",
+                    f"Photos, screenshots and stickers with readable text, up to {s.max_download_bytes / 1048576:g} MB "
+                    "(also JPEG, PNG or WebP sent as a file).",
                     f"GIFs and video stickers up to {s.max_video_seconds:g} seconds.",
                     f"Voice notes and videos up to {s.max_media_seconds:g} seconds "
                     f"({s.max_video_bytes / 1048576:g} MB).",

@@ -21,7 +21,7 @@ from translator_bot.config import Settings
 from translator_bot.context import ContextStore
 from translator_bot.delivery import BUBBLE_WINDOW_S, Deliverer, Delivery
 from translator_bot.detect import Detection, LanguageDetector, Verdict
-from translator_bot.eligibility import Eligible, Kind, Skip, classify, sender_id, sender_name
+from translator_bot.eligibility import Eligible, Kind, Skip, classify, image_document, sender_id, sender_name
 from translator_bot.languages import LANGUAGES, same_language
 from translator_bot.media.processor import AUDIO_KINDS, MediaProcessor, MediaReadError, MediaText
 from translator_bot.metrics import Metrics
@@ -560,7 +560,7 @@ class Pipeline:
                                                kind=mkind, targets=[target],  # type: ignore[arg-type]
                                                caption_hint=el.plain or None, duration=duration)
                 except MediaReadError as exc:
-                    missing_reason = "slow" if exc.reason == "slow" else "failed"
+                    missing_reason = exc.reason
                     mt = None
                 if mt is None or not mt.text or mt.text.strip() == el.plain.strip():
                     reasons.append(missing_reason)
@@ -582,7 +582,7 @@ class Pipeline:
         self.metrics.inc("private.translated" if parts else "private.nothing")
         if parts:
             return PrivateResult("\n".join(parts), src)
-        for why in ("failed", "slow", "too_long", "same", "no_text"):
+        for why in ("failed", "slow", "too_big", "unreadable", "too_long", "same", "no_text"):
             if why in reasons:
                 return PrivateResult(None, src, why)
         return PrivateResult(None, src, "no_text")
@@ -946,4 +946,8 @@ def _media_file(msg: Message) -> tuple[str | None, str | None, int | None, float
             if max(p.width, p.height) <= 1280:
                 pick = p
         return pick.file_id, pick.file_unique_id, pick.file_size, None
+    if image_document(msg):
+        doc = msg.document
+        assert doc is not None
+        return doc.file_id, doc.file_unique_id, doc.file_size, None
     return None, None, None, None

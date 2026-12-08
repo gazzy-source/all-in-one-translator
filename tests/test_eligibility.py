@@ -47,6 +47,17 @@ STICKER = {"file_id": "f", "file_unique_id": "u", "type": "regular", "width": 51
     (group_message(extra={"video_note": {"file_id": "v", "file_unique_id": "w", "length": 240,
                                          "duration": 9}}), Kind.VIDEO),
     (group_message(extra={"document": {"file_id": "d", "file_unique_id": "e"}}), Skip.NO_CONTENT),
+    # a photo sent as a file (uncompressed) is read like a photo; other files are not
+    (group_message(extra={"document": {"file_id": "d", "file_unique_id": "e", "mime_type": "image/jpeg"}}),
+     Kind.IMAGE),
+    (group_message(extra={"document": {"file_id": "d", "file_unique_id": "e", "file_name": "Screenshot.PNG"}}),
+     Kind.IMAGE),
+    (group_message(caption="mira esto", extra={"document": {"file_id": "d", "file_unique_id": "e",
+                                                            "mime_type": "image/webp"}}), Kind.CAPTION),
+    (group_message(extra={"document": {"file_id": "d", "file_unique_id": "e", "mime_type": "application/pdf",
+                                       "file_name": "a.pdf"}}), Skip.NO_CONTENT),
+    (group_message(extra={"document": {"file_id": "d", "file_unique_id": "e", "mime_type": "image/heic"}}),
+     Skip.NO_CONTENT),
     (group_message(extra={"new_chat_members": [{"id": 5, "is_bot": False, "first_name": "x"}]}), Skip.SERVICE),
 ])
 def test_classify(msg: dict[str, Any], expected: Kind | Skip) -> None:

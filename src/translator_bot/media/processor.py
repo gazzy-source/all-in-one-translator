@@ -65,10 +65,22 @@ def _mixed_scripts(text: str) -> bool:
     return sum(1 for n in counts.values() if n >= 3 and n / max(1, total) >= 0.15) >= 2
 
 
+def _rejected_reason(exc: Exception) -> Literal["failed", "slow", "too_big", "unreadable"]:
+    """Why a file was refused, for the private-chat reply: a retry helps only with "slow" and "failed"."""
+    if isinstance(exc, TimeoutError):
+        return "slow"
+    why = str(exc)
+    if "too large" in why:
+        return "too_big"
+    if why.startswith(("ffmpeg timeout", "ffmpeg not installed")):
+        return "failed"  # our side, not the file
+    return "unreadable"  # damaged, unsupported format, decompression bomb, no frames
+
+
 class MediaReadError(Exception):
     """The file could not be read. A later request may succeed."""
 
-    def __init__(self, reason: Literal["failed", "slow", "rejected"]) -> None:
+    def __init__(self, reason: Literal["failed", "slow", "too_big", "unreadable"]) -> None:
         self.reason = reason
         super().__init__(reason)
 
@@ -287,7 +299,7 @@ class MediaProcessor:
                 self._recycle_pool()
             self.metrics.inc(f"media.rejected.{type(exc).__name__}")
             log.info("media rejected", extra={"kind": kind, "reason": str(exc)[:60] or type(exc).__name__})
-            raise MediaReadError("slow" if isinstance(exc, TimeoutError) else "rejected") from exc
+            raise MediaReadError(_rejected_reason(exc)) from exc
         except Exception as exc:
             self.metrics.inc("media.error")
             log.exception("media processing failed", extra={"kind": kind})

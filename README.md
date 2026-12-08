@@ -86,7 +86,7 @@ Maria: ¿Alguien sabe si mañana             Maria: ¿Alguien sabe si mañana   
 
 ### 1:1 translator in a private chat
 - Send or forward **any text, sticker, GIF, photo, video or voice note** to the bot → it replies with the translation
-  in your language. Open to everyone by default (`PRIVATE_ACCESS`), with per-user rate
+  in your language. Photos sent as files (JPEG, PNG, WebP) are read too. Open to everyone by default (`PRIVATE_ACCESS`), with per-user rate
   limits and a daily cap for users who aren't approved (`PRIVATE_PER_MIN`, `PRIVATE_DAILY_LIMIT`).
 - Typing a language name ("Hindi", "español") offers to switch your language instead of translating it.
 
