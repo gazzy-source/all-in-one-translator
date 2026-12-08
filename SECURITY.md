@@ -3,7 +3,7 @@
 ## Reporting a vulnerability
 
 **Please don't open a public issue for security problems.** Report privately through a
-[GitHub Security Advisory](https://github.com/gazzy-source/all-in-one-translator/security/advisories/new) on this
+[GitHub Security Advisory](https://github.com/gazzylabs/all-in-one-translator/security/advisories/new) on this
 repository. Include the affected version/commit, steps to reproduce and the impact; redact tokens, API keys and
 other people's messages. Supported version: `main` (latest); older tags best-effort.
 

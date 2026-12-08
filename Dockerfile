@@ -2,7 +2,7 @@ FROM python:3.13-slim
 
 LABEL org.opencontainers.image.title="All-in-One Translator" \
       org.opencontainers.image.description="Private, per-person Telegram group translator (ephemeral messages)" \
-      org.opencontainers.image.source="https://github.com/gazzy-source/all-in-one-translator" \
+      org.opencontainers.image.source="https://github.com/gazzylabs/all-in-one-translator" \
       org.opencontainers.image.licenses="MIT"
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
