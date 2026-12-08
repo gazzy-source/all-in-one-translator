@@ -28,7 +28,7 @@ The bot then idles at about 250 MB. A 1/8-core burstable VM (e.g. Oracle's free 
 ## 2. Run with Docker (recommended)
 
 ```bash
-git clone https://github.com/gazzy-source/all-in-one-translator.git
+git clone https://github.com/gazzylabs/all-in-one-translator.git
 cd all-in-one-translator
 cp .env.example .env && nano .env           # BOT_TOKEN, OWNER_IDS, GEMINI_API_KEY, DEEPL_API_KEY
 mkdir -p data && sudo chown 10001:10001 data   # the container runs as uid 10001 (non-root)
@@ -38,7 +38,7 @@ docker compose up -d --build
 Or use the published image instead of building (`v*` tags are published to GitHub Container Registry):
 
 ```bash
-TRANSLATOR_IMAGE=ghcr.io/gazzy-source/all-in-one-translator:latest docker compose up -d
+TRANSLATOR_IMAGE=ghcr.io/gazzylabs/all-in-one-translator:latest docker compose up -d
 ```
 
 What the compose file sets up: automatic restart, a health check (`/healthz` reports a dead queue worker or an
@@ -61,7 +61,7 @@ Then send `/status` to the bot in a private chat (owners only): uptime, deliveri
 ```bash
 sudo apt install python3.12-venv ffmpeg
 sudo useradd --system --create-home --home-dir /opt/translator translator
-sudo -u translator git clone https://github.com/gazzy-source/all-in-one-translator.git /opt/translator/app
+sudo -u translator git clone https://github.com/gazzylabs/all-in-one-translator.git /opt/translator/app
 cd /opt/translator/app
 sudo -u translator python3 -m venv .venv
 sudo -u translator .venv/bin/pip install ".[media]"

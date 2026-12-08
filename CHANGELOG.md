@@ -290,7 +290,7 @@ Measured with `bench_translation.py` on the held-out corpus (48 cases, realistic
 * **Self-healing:** `/healthz` reports dead queue workers and an unresponsive database (it used to say OK as long
   as the process existed); a watchdog exits non-zero after two failed checks so Docker/systemd restart the bot.
 * **Docker:** `HEALTHCHECK`, `init` (reaps ffmpeg children), log rotation, JSON logs, `cap_drop: ALL`, graceful
-  30 s drain, health port on by default; image published to `ghcr.io/gazzy-source/all-in-one-translator` on
+  30 s drain, health port on by default; image published to `ghcr.io/gazzylabs/all-in-one-translator` on
   version tags.
 * **CI:** builds the production image and runs a native-media smoke test inside it on a read-only root FS
   (ffmpeg with forced demuxers, rlottie, RapidOCR, language gate) plus an invalid-config exit check;
