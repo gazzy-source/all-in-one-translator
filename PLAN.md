@@ -32,7 +32,7 @@ Legend: ✅ done & mock-tested · 🟢 live-verified · ⏳ pending live verific
   The Telegram test double now applies its failure flag to edits as well as sends, covering membership
   failures on the append path. GitHub CI for `575db6a` also passed **472 tests on both Python 3.12 and 3.13**,
   the production Docker build/native-media smoke test, and a dependency audit with **no known vulnerabilities**
-  ([run 45162424596](https://github.com/gazzy-source/all-in-one-translator/actions/runs/45162424596)).
+  ([run 45162424596](https://github.com/gazzylabs/all-in-one-translator/actions/runs/45162424596)).
 * Production log review: no WARNING/ERROR/CRITICAL events in the checked 15-minute window. These are
   bounded health/provider checks, not a guarantee of latency or every real-device behavior.
 * **Deployed 2026-11-23:** v1.4.0, application commit `575db6a`, image
@@ -145,7 +145,7 @@ ONNX warned that its telemetry identifier could not be persisted on the read-onl
 Pre-update backup: `data/backups/translator-20261123-170610.sqlite3`. Previous image and private environment
 snapshot retained under `/home/ubuntu/translator-deployments/20261123-170456-62cac9a`.
 CI for `62cac9a` passed on Python 3.12 and 3.13, including Docker/native-media smoke and vulnerability checks:
-https://github.com/gazzy-source/all-in-one-translator/actions/runs/45223611798.
+https://github.com/gazzylabs/all-in-one-translator/actions/runs/45223611798.
 
 ### Personal controls and navigable help — 2026-11-24 (local)
 

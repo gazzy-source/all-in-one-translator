@@ -1,5 +1,5 @@
 # Production: `docker compose up -d` (builds locally), or set TRANSLATOR_IMAGE to use the published image:
-#   TRANSLATOR_IMAGE=ghcr.io/gazzy-source/all-in-one-translator:latest docker compose up -d
+#   TRANSLATOR_IMAGE=ghcr.io/gazzylabs/all-in-one-translator:latest docker compose up -d
 services:
   translator:
     image: ${TRANSLATOR_IMAGE:-all-in-one-translator:local}

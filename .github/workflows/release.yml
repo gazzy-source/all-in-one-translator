@@ -1,7 +1,7 @@
 name: Release image
 
 # Publishes the production image to GitHub Container Registry on version tags (v1.2.3):
-#   ghcr.io/gazzy-source/all-in-one-translator:1.2.3 and :latest
+#   ghcr.io/gazzylabs/all-in-one-translator:1.2.3 and :latest
 on:
   push:
     tags: ["v*"]

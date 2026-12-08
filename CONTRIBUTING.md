@@ -14,7 +14,7 @@ Thanks for helping make Telegram groups readable in every language — without t
 ## Development setup
 
 ```bash
-git clone https://github.com/gazzy-source/all-in-one-translator.git
+git clone https://github.com/gazzylabs/all-in-one-translator.git
 cd all-in-one-translator
 python -m venv .venv
 source .venv/bin/activate        # Windows: .\.venv\Scripts\Activate.ps1

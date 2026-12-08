@@ -7,7 +7,7 @@
 **Everyone chats in their own language. Each approved person privately sees translations in *their* language.
 Nobody else sees anything.**
 
-[![CI](https://github.com/gazzy-source/all-in-one-translator/actions/workflows/ci.yml/badge.svg)](https://github.com/gazzy-source/all-in-one-translator/actions/workflows/ci.yml)
+[![CI](https://github.com/gazzylabs/all-in-one-translator/actions/workflows/ci.yml/badge.svg)](https://github.com/gazzylabs/all-in-one-translator/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.12%2B-3B5BDB)
 ![aiogram](https://img.shields.io/badge/aiogram-3.33%20%C2%B7%20Bot%20API%2010.4-2BC4B5)
 ![Tests](https://img.shields.io/badge/tests-560%2B%20passing-2BC4B5)
@@ -168,7 +168,7 @@ pip-audit · Docker
 ## 🚀 Quick start
 
 ```bash
-git clone https://github.com/gazzy-source/all-in-one-translator.git
+git clone https://github.com/gazzylabs/all-in-one-translator.git
 cd all-in-one-translator
 python -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -e ".[media]"
