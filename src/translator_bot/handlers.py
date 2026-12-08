@@ -897,6 +897,8 @@ _PRIVATE_REASONS = {
     "too_long": "⏱ That's longer than {secs} s — I translate voice notes and videos up to {secs} s.",
     "failed": "⚠️ Translation is unavailable right now — please try again in a minute.",
     "slow": "⏳ That took too long to read — please send it again in a minute.",
+    "too_big": "📦 That file is too big for me to read — send a smaller one, or send the picture as a photo.",
+    "unreadable": "🤷 I couldn't open that file — it may be damaged or in a format I don't support.",
 }
 
 

@@ -25,6 +25,7 @@ import sys
 import time
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -64,10 +65,22 @@ def _mixed_scripts(text: str) -> bool:
     return sum(1 for n in counts.values() if n >= 3 and n / max(1, total) >= 0.15) >= 2
 
 
+def _rejected_reason(exc: Exception) -> Literal["failed", "slow", "too_big", "unreadable"]:
+    """Why a file was refused, for the private-chat reply: a retry helps only with "slow" and "failed"."""
+    if isinstance(exc, TimeoutError):
+        return "slow"
+    why = str(exc)
+    if "too large" in why:
+        return "too_big"
+    if why.startswith(("ffmpeg timeout", "ffmpeg not installed")):
+        return "failed"  # our side, not the file
+    return "unreadable"  # damaged, unsupported format, decompression bomb, no frames
+
+
 class MediaReadError(Exception):
     """The file could not be read. A later request may succeed."""
 
-    def __init__(self, reason: Literal["failed", "slow", "rejected"]) -> None:
+    def __init__(self, reason: Literal["failed", "slow", "too_big", "unreadable"]) -> None:
         self.reason = reason
         super().__init__(reason)
 
@@ -132,10 +145,22 @@ class MediaProcessor:
 
     async def _run(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         loop = asyncio.get_running_loop()
-        try:
-            return await asyncio.wait_for(loop.run_in_executor(self._pool, _call, fn, args, kwargs), self.timeout_s)
-        except TimeoutError:
-            raise _WorkerTimeout(getattr(fn, "__name__", "?")) from None
+        for attempt in (1, 2):
+            pool = self._pool
+            try:
+                return await asyncio.wait_for(loop.run_in_executor(pool, _call, fn, args, kwargs), self.timeout_s)
+            except TimeoutError:
+                raise _WorkerTimeout(getattr(fn, "__name__", "?")) from None
+            except BrokenProcessPool:
+                # A worker died from outside (e.g. the OOM killer on a small host): the pool refuses all further
+                # work, so without a new pool every later image failed until a restart. Replace it once (a
+                # concurrent job may already have) and retry this call once.
+                log.warning("media worker pool broken; replacing it", extra={"fn": getattr(fn, "__name__", "?")})
+                if self._pool is pool:
+                    self._recycle_pool()
+                if attempt == 2:
+                    raise
+        raise AssertionError("unreachable")
 
     async def _download(self, file_id: str, declared_size: int | None, limit: int) -> bytes:
         if declared_size is not None and declared_size > limit:
@@ -274,7 +299,7 @@ class MediaProcessor:
                 self._recycle_pool()
             self.metrics.inc(f"media.rejected.{type(exc).__name__}")
             log.info("media rejected", extra={"kind": kind, "reason": str(exc)[:60] or type(exc).__name__})
-            raise MediaReadError("slow" if isinstance(exc, TimeoutError) else "rejected") from exc
+            raise MediaReadError(_rejected_reason(exc)) from exc
         except Exception as exc:
             self.metrics.inc("media.error")
             log.exception("media processing failed", extra={"kind": kind})

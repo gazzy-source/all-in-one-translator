@@ -86,6 +86,42 @@ async def test_sticker_translated_in_private_chat(mh: Harness) -> None:
 
 
 @pytest.mark.media
+async def test_photo_sent_as_file_translated_in_private_chat(mh: Harness) -> None:
+    """Live simulation 2026-12-08: an uncompressed photo (sent as a file) got the generic "Send me text,
+    stickers..." help instead of a translation."""
+    from tests.test_e2e_group import dm
+
+    await mh.app.storage.upsert_user(OUTSIDER, lang="es")
+    mh.tg.files["doc1"] = text_image("NO WAY BRO", fmt="JPEG")
+    await mh.send(dm(OUTSIDER, mid=31, document={"file_id": "doc1", "file_unique_id": "udoc1",
+                                                 "file_name": "IMG_2041.jpg", "mime_type": "image/jpeg"}))
+    await mh.idle(timeout=60)
+    (a,) = mh.tg.dms_to(OUTSIDER)
+    assert a.params["text"] == "¡NI DE BROMA!"
+    assert mh.tg.public_group_output() == []
+
+
+@pytest.mark.media
+async def test_private_unreadable_or_too_big_file_says_why(mh: Harness) -> None:
+    """Live simulation 2026-12-08: a 10 MB image file and a damaged one were both answered "Translation is
+    unavailable right now - please try again in a minute", which a retry can never fix."""
+    from tests.test_e2e_group import dm
+
+    await mh.app.storage.upsert_user(OUTSIDER, lang="es")
+    mh.tg.files["big"] = b"x"
+    await mh.send(dm(OUTSIDER, mid=41, document={"file_id": "big", "file_unique_id": "ubig", "file_name": "scan.png",
+                                                 "mime_type": "image/png", "file_size": 10_500_000}))
+    mh.tg.files["bad"] = bytes([255, 216, 255]) + b"0" * 5000
+    await mh.send(dm(OUTSIDER, mid=42, document={"file_id": "bad", "file_unique_id": "ubad", "file_name": "x.jpg",
+                                                 "mime_type": "image/jpeg"}))
+    await mh.idle(timeout=60)
+    big, bad = mh.tg.dms_to(OUTSIDER)
+    assert "too big" in big.params["text"] and "unavailable" not in big.params["text"]
+    assert "couldn't open" in bad.params["text"] and "unavailable" not in bad.params["text"]
+    assert mh.tg.calls and not any(c.method == "GetFile" and c.params.get("file_id") == "big" for c in mh.tg.calls)
+
+
+@pytest.mark.media
 async def test_private_media_timeout_says_slow_and_keeps_pool(mh: Harness) -> None:
     """Live 2026-11-22 (1/8-core VM): two GIFs hit the 30 s worker timeout; the user was told "no text", and the
     pool recycle made the next job reload the OCR model and time out as well."""
