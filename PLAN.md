@@ -393,6 +393,45 @@ not return to automatic; changing it left `/tr` targets cached for 5 minutes. Te
 (media to Gemini, stored names/languages, cache lifetimes), `/forgetme`, `/terms` with the paywall off,
 daily-limit help, owner notices by policy, media-length labels, README examples, commands and figures.
 
+### Gemini's real daily limit (500); reserve model trial — 2026-12-05 (live providers)
+
+Baseline runs at 11:24–11:38 IST (`translation-translation_corpus-auto-20261205-112430.json`,
+`translation-translation_holdout-auto-20261205-112722.json`, and reruns `-113421`/`-113812`) reproduce an
+outage, not a quality regression: **Gemini quota exhausted**. Gemini answered 2/47 and 0/48 cases; DeepL served the
+rest (p50 ~310 ms). The silent-miss rate was 14.3% (main) / 7.1% (holdout). Every miss was romanized or mixed chat (Hinglish,
+Arabizi, unaccented Vietnamese), which is never sent to DeepL. Mean chrF 64.8 / 53.3 (holdout 62.7–65.0 on Nov 22
+with Gemini). Do not compare these files with Gemini-served runs.
+
+Cause: the 429 body reports `GenerateRequestsPerDayPerProjectPerModel-FreeTier`, `quotaValue: 500` for
+`gemini-3.1-flash-lite`, while `GEMINI_RPD` assumed 1000. At 1000 the 90% owner notice (900) could never fire
+before Google stopped at 500, and the pace warning and hedge budget (#27, #29) assumed twice the real quota.
+Change: default `GEMINI_RPD=500`; a per-day 429's `quotaValue` lowers a higher configured limit for that
+model (never raises it; only request-count violations, smallest value), so a stale `.env` corrects itself at the
+first cutoff. The learned limit is not persisted: after a restart a higher `GEMINI_RPD` applies again until the next
+per-day 429, so production should also set `GEMINI_RPD=500`. A test checks that the 90% notice then fires at 450. Regression tests in
+`test_providers.py`. `bench_translation.py` now passes `GEMINI_RESERVE_MODEL` like the app (it silently ignored it
+before) and accepts `--ids`.
+
+Reserve trial with both Flash-Lite models out of quota (`GEMINI_RESERVE_MODEL=gemini-3-flash-preview`, its own
+free quota; `gemini-flash-lite-latest` answered one probe then returned 429, `gemini-2.5-flash-lite` is 404): the 9 cases
+dropped above delivered 9/9 (`-114014`, `-114046`; 7 by the reserve, 2 by Flash-Lite), meanings correct on reading:
+"Hey, what's the plan for tonight?", "Bro, when are you coming? We're all waiting for you.", "Let's go buddy, where
+are you?", "amigo, se canceló el plan de mañana, perdón". p50 ~2.1 s, max 8.3 s. "mấy bà" became "girls" (reference
+"guys"); the source does address women. The preview model's daily quota is unknown (preview tiers have been small),
+and it runs only when both Flash-Lite models are out.
+
+Volume check, same outage, reserve on (`translation-translation_holdout-auto-20261205-114928.json`,
+`translation-persian_conversation-auto-20261205-115154.json`): every Gemini-first case went to the preview model.
+Holdout: 12 reserve answers, mean chrF 53.7 → 57.5, silent misses 7.1% → 2.4%, source language 97.6% → 100%, p50
+325 → 740 ms (reserve p50 1.9 s, max 6.2 s, against DeepL's ~0.3 s for the cases it served before). Read for meaning:
+all correct and more natural for slang ("bro, are you kidding? hahaha I'm dead", "hahaha that's so funny. see you
+tonight!"), some stronger than the source ("holy shit" for "anjir"). Persian conversation: 24/24 delivered or
+correctly skipped, 2 by the reserve ("No, it's for tomorrow.", "Thanks so much, that really hit the spot"), no
+gender inferred. The remaining holdout miss (`h-hinglish-es`) made no request at all (2 ms); the same case
+translated in the targeted run, so the cause is not known. The preview returned no 429 in ~40 requests. Trade-off
+for production: during a Gemini outage, more and better translations, slower by ~1.5 s each. Setting
+`GEMINI_RESERVE_MODEL=gemini-3-flash-preview` is the owner's choice; not done here. Gemini-path latency could not be measured today; rerun the full baseline after Pacific midnight.
+
 ## Known gaps / next steps
 
 * Videos and voice messages longer than `MAX_MEDIA_SECONDS` (default 1 min) are skipped.

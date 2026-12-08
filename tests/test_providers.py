@@ -94,6 +94,31 @@ async def test_gemini_error_classification(status: int, body: dict[str, Any], ki
         assert g._rpd["fast-m"].remaining() == 0  # stop calling until the daily reset
 
 
+async def test_gemini_learns_real_daily_limit_from_quota_error() -> None:
+    """Live 2026-12-05: the free tier allowed 500 requests/day/model while GEMINI_RPD assumed 1000, so the
+    90% owner notice (at 900) could never fire and hedges looked affordable on half the real quota."""
+    body = {"error": {"status": "RESOURCE_EXHAUSTED", "details": [
+        {"@type": "type.googleapis.com/google.rpc.QuotaFailure",
+         "violations": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier", "quotaValue": "500"}]}]}}
+    g, _ = make_gemini(lambda r: httpx.Response(429, json=body), rpd=1000)
+    with pytest.raises(ProviderError):
+        await g.translate(TranslationJob("hola", "en"), quality=False, timeout=5)
+    q = g._rpd["fast-m"]
+    assert q.limit == 500 and q.remaining() == 0
+    q.day = "earlier"  # Pacific midnight passes
+    assert q.remaining() == 500  # the next day starts with the real limit, not the configured guess
+
+
+async def test_gemini_never_raises_daily_limit_from_quota_error() -> None:
+    body = {"error": {"status": "RESOURCE_EXHAUSTED", "details": [
+        {"@type": "type.googleapis.com/google.rpc.QuotaFailure",
+         "violations": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier", "quotaValue": "5000"}]}]}}
+    g, _ = make_gemini(lambda r: httpx.Response(429, json=body), rpd=300)
+    with pytest.raises(ProviderError):
+        await g.translate(TranslationJob("hola", "en"), quality=False, timeout=5)
+    assert g._rpd["fast-m"].limit == 300  # an owner's lower guard stays
+
+
 @pytest.mark.parametrize("finish", ["SAFETY", "PROHIBITED_CONTENT"])
 async def test_gemini_safety_block(finish: str) -> None:
     g, _ = make_gemini(lambda r: httpx.Response(200, json=gemini_ok({}, finish=finish)))

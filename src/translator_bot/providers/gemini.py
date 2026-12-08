@@ -315,6 +315,7 @@ class GeminiProvider:
         details = err.get("details", []) or []
         retry_after: float | None = None
         per_day = False
+        day_limit: int | None = None
         reason = ""
         for d in details:
             if not isinstance(d, dict):
@@ -324,8 +325,13 @@ class GeminiProvider:
                 retry_after = _parse_duration(d.get("retryDelay"))
             elif t.endswith("QuotaFailure"):
                 for v in d.get("violations", []) or []:
-                    if "PerDay" in str(v.get("quotaId", "")) or "per_day" in str(v.get("quotaId", "")).lower():
+                    quota_id = str(v.get("quotaId", ""))
+                    if "PerDay" in quota_id or "per_day" in quota_id.lower():
                         per_day = True
+                        value = str(v.get("quotaValue", ""))
+                        # only a request count is a daily request limit (not e.g. a per-day token quota)
+                        if "Request" in quota_id and value.isdigit() and int(value) > 0:
+                            day_limit = min(int(value), day_limit or int(value))
             elif t.endswith("ErrorInfo"):
                 reason = str(d.get("reason", ""))
         # message text may echo request data; keep only a safe, short summary in `detail`
@@ -333,7 +339,14 @@ class GeminiProvider:
         extra: dict[str, object] = {"message": message}
         if status == 429:
             if per_day:
-                self._rpd[model].exhaust()
+                q = self._rpd[model]
+                if day_limit is not None and day_limit < q.limit:
+                    # Google's real per-day limit is lower than configured (free tier reported 500 on 2026-12-05):
+                    # use it so owner notices, pacing and hedge budgets reflect what is actually left.
+                    log.warning("gemini daily limit lower than configured",
+                                extra={"model": model, "configured": q.limit, "limit": day_limit})
+                    q.limit = day_limit
+                q.exhaust()
                 return ProviderError(ErrorKind.QUOTA, self.name, detail, retry_after, status, extra)
             return ProviderError(ErrorKind.RATE_LIMITED, self.name, detail, retry_after or 20.0, status, extra)
         if status in (401, 403) or reason in ("API_KEY_INVALID", "API_KEY_SERVICE_BLOCKED"):
